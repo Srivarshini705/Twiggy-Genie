@@ -82,7 +82,7 @@ type OrderRuleErrorCode =
   | 'CART_CHANGED'
   | 'RECONFIRM_REQUIRED';
 
-class OrderRuleError extends Error {
+export class OrderRuleError extends Error {
   constructor(
     readonly status: number,
     readonly code: OrderRuleErrorCode,
@@ -324,6 +324,61 @@ async function createPreview(
   };
 }
 
+type PreviewResult = Awaited<ReturnType<typeof createPreview>>;
+
+export async function createOrderPreviewForUser(
+  userId: string,
+  maxTotal?: number,
+): Promise<PreviewResult> {
+  return withTransaction(async (client) => {
+    const cart = await lockCart(client, userId);
+    const profile = await lockProfile(client, userId);
+    const cartData = await validateCart(client, cart, profile);
+    const totalLimit = maxTotal ?? Number(profile.budget);
+    if (cartData.total > totalLimit) {
+      throw new OrderRuleError(409, 'BUDGET_EXCEEDED', {
+        total: cartData.total,
+        max_total: totalLimit,
+      });
+    }
+    return createPreview(client, userId, cart, profile, cartData, totalLimit, 1);
+  });
+}
+
+export async function getPendingOrderPreviewForUser(userId: string) {
+  const { rows } = await pool.query<{
+    confirmation_id: string;
+    expires_at: Date;
+    snapshot: PreviewSnapshot;
+    total: string;
+    max_total: string;
+    level: 1 | 2;
+  }>(
+    `select p.confirmation_id, p.expires_at, p.snapshot, p.total::text as total,
+            p.max_total::text as max_total, p.level
+     from order_previews p
+     join carts c on c.id = p.cart_id
+     where p.user_id = $1
+       and p.consumed_at is null
+       and p.expires_at > now()
+       and p.cart_version = c.version
+     order by p.created_at desc
+     limit 1`,
+    [userId],
+  );
+  const preview = rows[0];
+  if (!preview) return null;
+
+  return {
+    confirmation_id: preview.confirmation_id,
+    expires_at: preview.expires_at,
+    ...preview.snapshot,
+    max_total: Number(preview.max_total),
+    total: Number(preview.total),
+    requires_reconfirmation: Number(preview.total) > 2000 && preview.level === 1,
+  };
+}
+
 type PreviewRow = {
   confirmation_id: string;
   user_id: string;
@@ -394,28 +449,114 @@ function presentOrder(order: OrderRow) {
   };
 }
 
+type PlaceOrderResult =
+  | { reconfirm: PreviewResult }
+  | { order_id: string; status: string; total: number; eta_minutes: number };
+
+export async function placeOrderForUser(
+  userId: string,
+  confirmationId: string,
+): Promise<PlaceOrderResult> {
+  return withTransaction(async (client) => {
+    const cart = await lockCart(client, userId);
+    const { rows: previewRows } = await client.query<PreviewRow>(
+      `select p.*, (p.expires_at <= now()) as expired
+       from order_previews p
+       where p.confirmation_id = $1 and p.user_id = $2
+       for update`,
+      [confirmationId, userId],
+    );
+    const preview = previewRows[0];
+    if (!preview || preview.consumed_at) {
+      throw new OrderRuleError(409, 'CONFIRMATION_INVALID');
+    }
+    if (preview.expired) throw new OrderRuleError(409, 'CONFIRMATION_EXPIRED');
+    if (preview.cart_id !== cart.id || preview.cart_version !== cart.version) {
+      throw new OrderRuleError(409, 'CART_CHANGED');
+    }
+
+    const profile = await lockProfile(client, userId);
+    const cartData = await validateCart(client, cart, profile);
+    if (cents(cartData.total) !== cents(preview.total)) {
+      throw new OrderRuleError(409, 'CART_CHANGED');
+    }
+    if (cartData.total > Number(preview.max_total)) {
+      throw new OrderRuleError(409, 'BUDGET_EXCEEDED', {
+        total: cartData.total,
+        max_total: Number(preview.max_total),
+      });
+    }
+
+    await client.query(
+      'update order_previews set consumed_at = now() where confirmation_id = $1',
+      [preview.confirmation_id],
+    );
+
+    if (cartData.total > 2000 && preview.level === 1) {
+      const secondPreview = await createPreview(
+        client,
+        userId,
+        cart,
+        profile,
+        cartData,
+        Number(preview.max_total),
+        2,
+      );
+      return { reconfirm: secondPreview };
+    }
+
+    const snapshot = preview.snapshot;
+    const { rows: orderRows } = await client.query<{ id: string }>(
+      `insert into orders
+         (user_id, restaurant_id, confirmation_id, total, address, eta_minutes)
+       values ($1, $2, $3, $4, $5, $6)
+       returning id`,
+      [
+        userId,
+        cartData.restaurantId,
+        preview.confirmation_id,
+        cartData.total,
+        snapshot.address,
+        snapshot.eta_minutes,
+      ],
+    );
+    const orderId = orderRows[0].id;
+
+    for (const item of cartData.items) {
+      await client.query(
+        `insert into order_items (order_id, dish_id, name, unit_price, quantity)
+         values ($1, $2, $3, $4, $5)`,
+        [orderId, item.dish_id, item.name, item.price, item.quantity],
+      );
+    }
+
+    await client.query('delete from cart_items where cart_id = $1', [cart.id]);
+    await client.query(
+      `update carts
+       set restaurant_id = null, extra_allergens = '{}',
+           version = version + 1, updated_at = now()
+       where id = $1`,
+      [cart.id],
+    );
+
+    return {
+      order_id: orderId,
+      status: 'PLACED',
+      total: cartData.total,
+      eta_minutes: snapshot.eta_minutes,
+    };
+  });
+}
+
 const router = Router();
 
 router.post('/preview', requireAuth, async (req, res) => {
   if (!hasNoQuery(req, res)) return;
   const input = parseInput(previewBodySchema, req.body ?? {}, res, 'request body');
   if (!input) return;
-  const userId = authenticatedUserId(req);
 
   try {
-    const preview = await withTransaction(async (client) => {
-      const cart = await lockCart(client, userId);
-      const profile = await lockProfile(client, userId);
-      const cartData = await validateCart(client, cart, profile);
-      const maxTotal = input.max_total ?? Number(profile.budget);
-      if (cartData.total > maxTotal) {
-        throw new OrderRuleError(409, 'BUDGET_EXCEEDED', {
-          total: cartData.total,
-          max_total: maxTotal,
-        });
-      }
-      return createPreview(client, userId, cart, profile, cartData, maxTotal, 1);
-    });
+    const preview = await createOrderPreviewForUser(authenticatedUserId(req), input.max_total);
     res.status(201).json(preview);
   } catch (error) {
     if (!sendRuleError(res, error)) throw error;
@@ -424,139 +565,19 @@ router.post('/preview', requireAuth, async (req, res) => {
 
 router.get('/preview/pending', requireAuth, async (req, res) => {
   if (!hasNoQuery(req, res)) return;
-  const { rows } = await pool.query<{
-    confirmation_id: string;
-    expires_at: Date;
-    snapshot: PreviewSnapshot;
-    total: string;
-    max_total: string;
-    level: 1 | 2;
-  }>(
-    `select p.confirmation_id, p.expires_at, p.snapshot, p.total::text as total,
-            p.max_total::text as max_total, p.level
-     from order_previews p
-     join carts c on c.id = p.cart_id
-     where p.user_id = $1
-       and p.consumed_at is null
-       and p.expires_at > now()
-       and p.cart_version = c.version
-     order by p.created_at desc
-     limit 1`,
-    [authenticatedUserId(req)],
-  );
-
-  const preview = rows[0];
-  res.json({
-    preview: preview
-      ? {
-          confirmation_id: preview.confirmation_id,
-          expires_at: preview.expires_at,
-          ...preview.snapshot,
-          max_total: Number(preview.max_total),
-          total: Number(preview.total),
-          requires_reconfirmation:
-            Number(preview.total) > 2000 && preview.level === 1,
-        }
-      : null,
-  });
+  res.json({ preview: await getPendingOrderPreviewForUser(authenticatedUserId(req)) });
 });
 
 router.post('/', requireAuth, async (req, res) => {
   if (!hasNoQuery(req, res)) return;
   const input = parseInput(placeOrderBodySchema, req.body, res, 'request body');
   if (!input) return;
-  const userId = authenticatedUserId(req);
 
   try {
-    const result = await withTransaction(async (client) => {
-      const cart = await lockCart(client, userId);
-      const { rows: previewRows } = await client.query<PreviewRow>(
-        `select p.*, (p.expires_at <= now()) as expired
-         from order_previews p
-         where p.confirmation_id = $1 and p.user_id = $2
-         for update`,
-        [input.confirmation_id, userId],
-      );
-      const preview = previewRows[0];
-      if (!preview || preview.consumed_at) {
-        throw new OrderRuleError(409, 'CONFIRMATION_INVALID');
-      }
-      if (preview.expired) throw new OrderRuleError(409, 'CONFIRMATION_EXPIRED');
-      if (preview.cart_id !== cart.id || preview.cart_version !== cart.version) {
-        throw new OrderRuleError(409, 'CART_CHANGED');
-      }
-
-      const profile = await lockProfile(client, userId);
-      const cartData = await validateCart(client, cart, profile);
-      if (cents(cartData.total) !== cents(preview.total)) {
-        throw new OrderRuleError(409, 'CART_CHANGED');
-      }
-      if (cartData.total > Number(preview.max_total)) {
-        throw new OrderRuleError(409, 'BUDGET_EXCEEDED', {
-          total: cartData.total,
-          max_total: Number(preview.max_total),
-        });
-      }
-
-      await client.query(
-        'update order_previews set consumed_at = now() where confirmation_id = $1',
-        [preview.confirmation_id],
-      );
-
-      if (cartData.total > 2000 && preview.level === 1) {
-        const secondPreview = await createPreview(
-          client,
-          userId,
-          cart,
-          profile,
-          cartData,
-          Number(preview.max_total),
-          2,
-        );
-        return { reconfirm: secondPreview };
-      }
-
-      const snapshot = preview.snapshot;
-      const { rows: orderRows } = await client.query<{ id: string }>(
-        `insert into orders
-           (user_id, restaurant_id, confirmation_id, total, address, eta_minutes)
-         values ($1, $2, $3, $4, $5, $6)
-         returning id`,
-        [
-          userId,
-          cartData.restaurantId,
-          preview.confirmation_id,
-          cartData.total,
-          snapshot.address,
-          snapshot.eta_minutes,
-        ],
-      );
-      const orderId = orderRows[0].id;
-
-      for (const item of cartData.items) {
-        await client.query(
-          `insert into order_items (order_id, dish_id, name, unit_price, quantity)
-           values ($1, $2, $3, $4, $5)`,
-          [orderId, item.dish_id, item.name, item.price, item.quantity],
-        );
-      }
-
-      await client.query('delete from cart_items where cart_id = $1', [cart.id]);
-      await client.query(
-        `update carts
-         set restaurant_id = null, extra_allergens = '{}',
-             version = version + 1, updated_at = now()
-         where id = $1`,
-        [cart.id],
-      );
-
-      return {
-        order_id: orderId,
-        status: 'PLACED',
-        total: cartData.total,
-        eta_minutes: snapshot.eta_minutes,
-      };
-    });
+    const result = await placeOrderForUser(
+      authenticatedUserId(req),
+      input.confirmation_id,
+    );
 
     if ('reconfirm' in result) {
       res.status(409).json({

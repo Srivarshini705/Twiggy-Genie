@@ -348,9 +348,9 @@ describe('cart endpoints', () => {
     );
     expect(insertItem?.[1]).toEqual([CART_A, 'D001', 2]);
     const bumpCart = mocks.clientQuery.mock.calls.find(([sql]) =>
-      String(sql).startsWith('update carts set restaurant_id'),
+      String(sql).includes('update carts') && String(sql).includes('extra_allergens'),
     );
-    expect(bumpCart?.[1]).toEqual(['R001', CART_A]);
+    expect(bumpCart?.[1]).toEqual(['R001', [], CART_A]);
   });
 
   it('rejects adding a dish from a closed restaurant', async () => {
@@ -429,7 +429,7 @@ describe('cart endpoints', () => {
     expect(response.body.cart.items).toEqual([]);
     expect(
       mocks.clientQuery.mock.calls.some(([sql]) =>
-        String(sql).includes('set restaurant_id = null, version = version + 1'),
+        String(sql).includes("set restaurant_id = null, extra_allergens = '{}'"),
       ),
     ).toBe(true);
   });
