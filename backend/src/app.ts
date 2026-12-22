@@ -1,7 +1,9 @@
 import express from 'express';
 import { pool } from './db/pool.js';
 import authRouter, { evalRouter } from './routes/auth.js';
+import cartRouter from './routes/cart.js';
 import profileRouter from './routes/profile.js';
+import restaurantRouter from './routes/restaurants.js';
 
 const app = express();
 
@@ -15,5 +17,7 @@ app.get('/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/eval', evalRouter);
 app.use('/api/profile', profileRouter);
+app.use('/api/restaurants', restaurantRouter);
+app.use('/api/cart', cartRouter);
 
 export default app;
