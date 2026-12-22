@@ -1,11 +1,19 @@
 import express from 'express';
 import { pool } from './db/pool.js';
+import authRouter, { evalRouter } from './routes/auth.js';
+import profileRouter from './routes/profile.js';
 
 const app = express();
+
+app.use(express.json());
 
 app.get('/health', async (_req, res) => {
   await pool.query('select 1');
   res.json({ ok: true });
 });
+
+app.use('/api/auth', authRouter);
+app.use('/api/eval', evalRouter);
+app.use('/api/profile', profileRouter);
 
 export default app;
