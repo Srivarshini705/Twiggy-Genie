@@ -99,6 +99,11 @@ h3 { margin: 0; font-size: 1.05rem; }
 .chat-empty p { max-width: 230px; font-size: .84rem; line-height: 1.6; }
 .chat-message { max-width: 94%; padding: 12px 14px; border-radius: 14px; }
 .chat-message p { margin: 0; font-size: .86rem; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-content > :first-child { margin-top: 0; }
+.chat-content > :last-child { margin-bottom: 0; }
+.chat-content ul, .chat-content ol { margin: 8px 0; padding-left: 22px; font-size: .86rem; line-height: 1.5; }
+.chat-content a { color: var(--green); text-decoration: underline; }
+.chat-content pre { overflow-x: auto; padding: 10px; background: #e9eee8; border-radius: 8px; }
 .chat-message.user { align-self: flex-end; color: #fff; background: var(--green); border-bottom-right-radius: 4px; }
 .chat-message.assistant { align-self: flex-start; background: #f3f5f0; border-bottom-left-radius: 4px; }
 .trace { display: block; margin-top: 8px; color: #829087; font-size: .66rem; }

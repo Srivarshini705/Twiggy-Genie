@@ -371,7 +371,7 @@ Defense in layers, none of which depends on the model behaving:
 2. Restaurant and dish names are data: length-capped, returned in structured fields only.
 3. Identity, price, total, diet and allergens come from the token and DB, never from model text.
 4. Every write is revalidated in services.
-5. The UI renders all DB text as escaped plain text.
+5. The UI renders DB text as React text; chat Markdown skips raw HTML.
 6. A test plants injections and calls hostile tool sequences directly, with no LLM involved.
 
 ---
@@ -381,9 +381,11 @@ Defense in layers, none of which depends on the model behaving:
 - **Loop:** AI SDK `streamText` with tools loaded from `/mcp` using the user's JWT, capped at 8 steps.
 - **Ask or act:** ask exactly one question only when the answer changes what gets ordered and cannot be taken from the profile, cart or message. Otherwise act and state the assumption.
 - **Multi-turn:** "make it two" → `add_to_cart(mode:"set", quantity:2)`. "Swap the paneer for something less spicy" → `view_cart`, `get_menu(max_spice: current - 1)`, add the new dish, set the old one to 0.
-- **Trace and cart:** render tool parts from the stream; refetch `GET /api/cart` after each cart tool result.
+- **Trace and cart:** render tool parts from the stream; after every successful cart mutation the route calls `preview_order`, and the UI refreshes both cart and current preview. Preview failures show their reason and leave no preview card.
+- **Preview facts:** only a successful `preview_order` result from the current turn may supply a preview or order total; other tool outputs omit totals.
 - **Conversation state:** chat history comes from the client; cart and pending preview always come from the DB.
-- **Model:** provider and model id come from env, with one fallback for rate limits.
+- **Context:** send only recent messages and cap tool results to a few items; keep the prompt short for Groq's free-tier token limit.
+- **Model:** Groq model id comes from `GROQ_MODEL`; show a friendly message when the provider rate-limits a request.
 
 ---
 

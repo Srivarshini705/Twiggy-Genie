@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { DefaultChatTransport, type UIMessage } from 'ai';
+import { useChat } from '@ai-sdk/react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import SafeMarkdown from './SafeMarkdown';
 import {
   addCartItem,
   ApiError,
@@ -14,16 +17,12 @@ import {
   getProfile,
   login,
   logout,
-  placeOrder,
   removeCartItem,
   searchRestaurants,
-  sendChatMessage,
   setCartItemQuantity,
   signup,
   updateProfile,
   type Cart,
-  type ChatCandidate,
-  type ChatResponse,
   type Diet,
   type MenuDish,
   type Order,
@@ -42,13 +41,6 @@ type ProfileDraft = {
   allergens: string;
   budget: string;
 };
-type ChatMessage = {
-  role: 'user' | 'assistant';
-  text: string;
-  trace?: string[];
-  candidates?: ChatCandidate[];
-};
-
 const emptyCart: Cart = { restaurant: null, items: [], total: 0, version: 0 };
 
 function profileDraft(profile?: UserProfile): ProfileDraft {
@@ -92,20 +84,18 @@ function profilePayload(draft: ProfileDraft) {
   };
 }
 
-function isPreview(value: unknown): value is OrderPreview {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'confirmation_id' in value &&
-    typeof value.confirmation_id === 'string' &&
-    'total' in value &&
-    typeof value.total === 'number' &&
-    'items' in value &&
-    Array.isArray(value.items)
-  );
-}
-
 export default function GenieApp() {
+  const chatTransport = useMemo(
+    () => new DefaultChatTransport({ api: '/api/chat' }),
+    [],
+  );
+  const {
+    messages: chatMessages,
+    sendMessage: sendChat,
+    setMessages: setChatMessages,
+    status: chatStatus,
+    error: chatError,
+  } = useChat({ transport: chatTransport });
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState<ProfileDraft>(profileDraft());
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
@@ -130,7 +120,8 @@ export default function GenieApp() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [chatText, setChatText] = useState('');
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const chatRefreshPending = useRef(false);
+  const handledToolCalls = useRef(new Set<string>());
 
   const refreshDashboard = useCallback(async () => {
     const currentProfile = await getProfile();
@@ -147,6 +138,67 @@ export default function GenieApp() {
     setOrders(ordersResult.orders);
     setPendingPreview(previewResult);
   }, []);
+
+  useEffect(() => {
+    let refreshCart = false;
+    let refreshPreview = false;
+    for (const message of chatMessages) {
+      for (const part of message.parts) {
+        if (
+          part.type !== 'dynamic-tool' &&
+          !part.type.startsWith('tool-')
+        ) {
+          continue;
+        }
+        if (
+          !('toolCallId' in part) ||
+          typeof part.toolCallId !== 'string' ||
+          !('state' in part) ||
+          (part.state !== 'output-available' && part.state !== 'output-error') ||
+          handledToolCalls.current.has(part.toolCallId)
+        ) {
+          continue;
+        }
+        handledToolCalls.current.add(part.toolCallId);
+        const toolName =
+          part.type === 'dynamic-tool'
+            ? ('toolName' in part && typeof part.toolName === 'string' ? part.toolName : '')
+            : part.type.slice('tool-'.length);
+        if (toolName === 'add_to_cart' || toolName === 'view_cart') refreshCart = true;
+        if (
+          toolName === 'add_to_cart' &&
+          'output' in part &&
+          typeof part.output === 'object' &&
+          part.output !== null &&
+          !('isError' in part.output && part.output.isError === true)
+        ) {
+          setPendingPreview(null);
+          refreshPreview = true;
+        }
+        if (toolName === 'preview_order') refreshPreview = true;
+      }
+    }
+    if (refreshCart) {
+      void getCart().then(setCart).catch((reason: unknown) => setError(errorText(reason)));
+    }
+    if (refreshPreview) {
+      void getPendingPreview()
+        .then(setPendingPreview)
+        .catch((reason: unknown) => setError(errorText(reason)));
+    }
+  }, [chatMessages]);
+
+  useEffect(() => {
+    if (chatStatus !== 'ready' || !chatRefreshPending.current) return;
+    chatRefreshPending.current = false;
+    void Promise.all([getCart(), getPendingPreview(), getOrders()])
+      .then(([nextCart, nextPreview, nextOrders]) => {
+        setCart(nextCart);
+        setPendingPreview(nextPreview);
+        setOrders(nextOrders.orders);
+      })
+      .catch((reason: unknown) => setError(errorText(reason)));
+  }, [chatStatus]);
 
   useEffect(() => {
     let active = true;
@@ -201,6 +253,7 @@ export default function GenieApp() {
       setSelectedRestaurant(null);
       setMenu([]);
       setChatMessages([]);
+      handledToolCalls.current.clear();
       setNotice('You have signed out.');
     } catch (reason) {
       setError(errorText(reason));
@@ -343,26 +396,22 @@ export default function GenieApp() {
 
   async function confirmOrder() {
     if (!pendingPreview) return;
-    setBusy(true);
     setError('');
     setNotice('');
+    chatRefreshPending.current = true;
     try {
-      const result = await placeOrder(pendingPreview.confirmation_id);
-      if (result.kind === 'reconfirm') {
-        setPendingPreview(result.preview);
-        setNotice('This order is over ₹2,000. Review it and confirm a second time to place it.');
-        return;
-      }
-      setPendingPreview(null);
-      setNotice(`Order placed. Reference: ${result.order.order_id}`);
-      const [nextCart, nextOrders] = await Promise.all([getCart(), getOrders()]);
-      setCart(nextCart);
-      setOrders(nextOrders.orders);
-      setView('orders');
+      await sendChat(
+        { text: 'Confirm this order' },
+        {
+          body: {
+            action: 'confirm',
+            confirmation_id: pendingPreview.confirmation_id,
+          },
+        },
+      );
     } catch (reason) {
       setError(errorText(reason));
-    } finally {
-      setBusy(false);
+      chatRefreshPending.current = false;
     }
   }
 
@@ -385,38 +434,101 @@ export default function GenieApp() {
     if (!message) return;
     setChatText('');
     setError('');
-    setChatMessages((current) => [...current, { role: 'user', text: message }]);
+    chatRefreshPending.current = true;
     try {
-      const response: ChatResponse = await sendChatMessage(message);
-      const data = response.data;
-      const candidates = data?.candidates;
-      setChatMessages((current) => [
-        ...current,
-        {
-          role: 'assistant',
-          text: response.reply,
-          trace: response.trace?.map((part) => part.result ? `${part.action}: ${part.result}` : part.action),
-          candidates,
-        },
-      ]);
-      if (data?.cart) setCart(data.cart);
-      if (data?.preview && isPreview(data.preview)) setPendingPreview(data.preview);
-      else if (data && isPreview(data)) setPendingPreview(data);
-      if (data?.order_id) {
-        const [nextCart, nextOrders] = await Promise.all([getCart(), getOrders()]);
-        setCart(nextCart);
-        setOrders(nextOrders.orders);
-      }
+      await sendChat(
+        { text: message },
+        { body: { confirmation_id: pendingPreview?.confirmation_id } },
+      );
     } catch (reason) {
-      setChatMessages((current) => [
-        ...current,
-        { role: 'assistant', text: errorText(reason) },
-      ]);
+      setError(errorText(reason));
+      chatRefreshPending.current = false;
     }
   }
 
-  async function addChatCandidate(candidate: ChatCandidate) {
-    await addDish(candidate.dish_id);
+  function chatTextParts(message: UIMessage): string {
+    return message.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('');
+  }
+
+  function chatTraceParts(message: UIMessage): string[] {
+    return message.parts.flatMap((part) => {
+      if (part.type !== 'dynamic-tool' && !part.type.startsWith('tool-')) return [];
+      const name =
+        part.type === 'dynamic-tool'
+          ? ('toolName' in part && typeof part.toolName === 'string' ? part.toolName : 'tool')
+          : part.type.slice('tool-'.length);
+      const state = 'state' in part && typeof part.state === 'string' ? part.state : 'pending';
+      const errorText =
+        'errorText' in part && typeof part.errorText === 'string'
+          ? `: ${part.errorText.slice(0, 160)}`
+          : '';
+      let outputError = '';
+      let autoPreviewTrace: string | undefined;
+      if (
+        state === 'output-available' &&
+        'output' in part &&
+        typeof part.output === 'object' &&
+        part.output !== null &&
+        'isError' in part.output &&
+        part.output.isError === true
+      ) {
+        const content = 'content' in part.output ? part.output.content : undefined;
+        if (Array.isArray(content)) {
+          const text = content.find(
+            (entry): entry is { type: 'text'; text: string } =>
+              typeof entry === 'object' &&
+              entry !== null &&
+              'type' in entry &&
+              entry.type === 'text' &&
+              'text' in entry &&
+              typeof entry.text === 'string',
+          )?.text;
+          if (text) {
+            try {
+              const parsed: unknown = JSON.parse(text);
+              if (
+                typeof parsed === 'object' &&
+                parsed !== null &&
+                'message' in parsed &&
+                typeof parsed.message === 'string'
+              ) {
+                outputError = `: ${parsed.message.slice(0, 160)}`;
+              }
+            } catch {
+              outputError = `: ${text.slice(0, 160)}`;
+            }
+          }
+        }
+      }
+      if (
+        state === 'output-available' &&
+        name === 'add_to_cart' &&
+        'output' in part &&
+        typeof part.output === 'object' &&
+        part.output !== null &&
+        'auto_preview' in part.output &&
+        typeof part.output.auto_preview === 'object' &&
+        part.output.auto_preview !== null &&
+        'status' in part.output.auto_preview &&
+        part.output.auto_preview.status === 'unavailable'
+      ) {
+        const preview = part.output.auto_preview;
+        const reason =
+          'message' in preview && typeof preview.message === 'string'
+            ? preview.message
+            : 'The order preview could not be verified.';
+        autoPreviewTrace = preview.status === 'ready'
+          ? 'preview_order · output available'
+          : `preview_order · error: ${reason.slice(0, 160)}`;
+      }
+      return [
+        `${name} · ${state.replace(/-/g, ' ')}${errorText}${outputError}`,
+        ...(autoPreviewTrace ? [autoPreviewTrace] : []),
+      ];
+    });
   }
 
   if (booting) {
@@ -511,28 +623,37 @@ export default function GenieApp() {
           </section>
 
           <section className="panel assistant-panel">
-            <div className="panel-heading"><div><p className="eyebrow">DETERMINISTIC HELPER</p><h2>Chat with Genie</h2></div><span className="assistant-spark">✦</span></div>
+            <div className="panel-heading"><div><p className="eyebrow">GENIE ASSISTANT</p><h2>Chat with Genie</h2></div><span className="assistant-spark">✦</span></div>
             <p className="muted small-copy">Ask for dishes, browse safe recommendations, or manage your cart. The backend checks your profile before changes and requires confirmation before ordering.</p>
             <div className="chat-log" aria-live="polite">
               {chatMessages.length === 0 && <div className="chat-empty"><span>✦</span><p>Try “show me a Jain lunch” or “order paneer biryani under 500”.</p></div>}
               {chatMessages.map((message, index) => (
-                <article className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
-                  <p>{message.text}</p>
-                  {message.trace?.length ? <small className="trace">Trace · {message.trace.join(' → ')}</small> : null}
-                  {message.candidates?.map((candidate) => (
-                    <div className="chat-candidate" key={`${candidate.restaurant_id}-${candidate.dish_id}`}>
-                      <span><strong>{candidate.name}</strong><small>{candidate.restaurant_name} · ₹{candidate.price.toFixed(2)}</small></span>
-                      <button className="add-button" disabled={busy} onClick={() => void addChatCandidate(candidate)}>Add</button>
-                    </div>
-                  ))}
+                <article className={`chat-message ${message.role}`} key={message.id || `${message.role}-${index}`}>
+                  {chatTextParts(message) && <SafeMarkdown>{chatTextParts(message)}</SafeMarkdown>}
+                  {chatTraceParts(message).length > 0 && (
+                    <small className="trace">Trace · {chatTraceParts(message).join(' → ')}</small>
+                  )}
                 </article>
               ))}
             </div>
+            {chatError && (
+              <p className="error-message" role="alert">
+                {/429|rate.?limit|too many requests/i.test(chatError.message)
+                  ? 'Genie is getting a lot of requests right now. Please try again in a moment.'
+                  : 'Genie could not complete that request. Please try again.'}
+              </p>
+            )}
             <form className="chat-form" onSubmit={(event) => void sendMessage(event)}>
-              <input aria-label="Message Genie" placeholder="Ask Genie…" value={chatText} onChange={(event) => setChatText(event.target.value)} maxLength={1000} />
-              <button className="primary-button" type="submit" disabled={busy || !chatText.trim()}>Send</button>
+              <input aria-label="Message Genie" placeholder="Ask Genie…" value={chatText} onChange={(event) => setChatText(event.target.value)} maxLength={1000} disabled={busy || chatStatus !== 'ready'} />
+              <button className="primary-button" type="submit" disabled={busy || chatStatus !== 'ready' || !chatText.trim()}>Send</button>
             </form>
-            {pendingPreview && <div className="chat-confirm-hint">Pending order preview · ₹{pendingPreview.total.toFixed(2)}. Confirm in the Cart tab or type “yes” here.</div>}
+            {pendingPreview && (
+              <OrderConfirmation
+                preview={pendingPreview}
+                busy={busy || chatStatus !== 'ready'}
+                onConfirm={() => void confirmOrder()}
+              />
+            )}
           </section>
         </div>
       )}
@@ -559,7 +680,7 @@ export default function GenieApp() {
             <div className="total-line"><span>Estimated total</span><strong>₹{cart.total.toFixed(2)}</strong></div>
             <button className="primary-button" disabled={busy || cart.items.length === 0} onClick={() => void startCheckout()}>Create order preview</button>
           </div>
-          {pendingPreview && <OrderConfirmation preview={pendingPreview} busy={busy} onConfirm={() => void confirmOrder()} />}
+          {pendingPreview && <OrderConfirmation preview={pendingPreview} busy={busy || chatStatus !== 'ready'} onConfirm={() => void confirmOrder()} />}
         </section>
       )}
 

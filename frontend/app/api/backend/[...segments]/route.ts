@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isSecureRequest } from '../../../../lib/session-cookie';
 
 type RouteContext = { params: Promise<{ segments: string[] }> };
 
-const allowedApis = new Set(['auth', 'profile', 'restaurants', 'cart', 'orders', 'chat']);
+const allowedApis = new Set(['auth', 'profile', 'restaurants', 'cart', 'orders']);
 const sessionCookie = 'twiggy_session';
 const sessionMaxAge = 60 * 60 * 24 * 60;
 
@@ -72,8 +73,8 @@ async function forward(request: NextRequest, context: RouteContext): Promise<Res
     response.cookies.set(sessionCookie, payload.token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/api/backend',
+      secure: isSecureRequest(request),
+      path: '/',
       maxAge: sessionMaxAge,
     });
     return response;

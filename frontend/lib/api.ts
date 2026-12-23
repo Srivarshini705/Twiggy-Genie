@@ -86,41 +86,6 @@ export type Order = {
   }>;
 };
 
-export type ChatCandidate = {
-  dish_id: string;
-  name: string;
-  restaurant_id: string;
-  restaurant_name: string;
-  cuisine: string;
-  price: number;
-  spice_level: number;
-};
-
-export type ChatResponse = {
-  intent: string;
-  reply: string;
-  trace?: Array<{ action: string; result?: string }>;
-  data?: {
-    cart?: Cart;
-    preview?: OrderPreview;
-    confirmation_id?: string;
-    order_id?: string;
-    total?: number;
-    items?: OrderPreview['items'];
-    address?: string;
-    eta_minutes?: number;
-    eta_is_approximate?: boolean;
-    requires_reconfirmation?: boolean;
-    max_total?: number;
-    restaurant_id?: string;
-    candidates?: ChatCandidate[];
-  };
-};
-
-export type PlaceOrderResult =
-  | { kind: 'placed'; order: { order_id: string; status: string; total: number; eta_minutes: number } }
-  | { kind: 'reconfirm'; preview: OrderPreview };
-
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -282,35 +247,10 @@ export async function getPendingPreview(): Promise<OrderPreview | null> {
   return response.preview;
 }
 
-export async function placeOrder(confirmationId: string): Promise<PlaceOrderResult> {
-  const result = await apiRequest<
-    | { order_id: string; status: string; total: number; eta_minutes: number }
-    | ({ error: string } & OrderPreview)
-  >(
-    '/api/orders',
-    { method: 'POST', body: JSON.stringify({ confirmation_id: confirmationId }) },
-    [409],
-  );
-  if ('error' in result) {
-    if (result.error === 'RECONFIRM_REQUIRED') {
-      return { kind: 'reconfirm', preview: result };
-    }
-    throw new ApiError(409, result, messageFrom(result, 'Order could not be placed'));
-  }
-  return { kind: 'placed', order: result };
-}
-
 export function getOrders(): Promise<{ orders: Order[] }> {
   return apiRequest('/api/orders');
 }
 
 export function getOrder(orderId: string): Promise<{ order: Order }> {
   return apiRequest(`/api/orders/${encodeURIComponent(orderId)}`);
-}
-
-export function sendChatMessage(message: string): Promise<ChatResponse> {
-  return apiRequest('/api/chat', {
-    method: 'POST',
-    body: JSON.stringify({ message }),
-  });
 }
