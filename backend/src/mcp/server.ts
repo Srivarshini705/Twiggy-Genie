@@ -24,7 +24,7 @@ const searchRestaurantsInputSchema = z.object({
   min_rating: z.number().finite().min(0).max(5).optional(),
   max_eta_minutes: z.number().int().min(1).max(1440).optional(),
   max_spice: spiceSchema.optional(),
-  min_spice: spiceSchema.optional(),
+  min_spice: z.number().int().min(0).max(5).optional(),
   exclude_allergens: allergenListSchema.optional(),
   limit: z.number().int().min(1).max(50).optional(),
 }).strict();
@@ -62,20 +62,20 @@ const dishSchema = z.object({
   allergens: z.array(z.string()),
   price: z.number(),
   prep_minutes: z.number().int(),
-  rating: z.number().nullable(),
+  rating: z.number().optional(),
 }).strict();
 const restaurantSchema = z.object({
   id: z.string(),
   name: z.string(),
   cuisine: z.string(),
-  rating: z.number().nullable(),
+  rating: z.number().optional(),
   is_open: z.boolean(),
   eta_minutes: z.number().int().nullable(),
   matching_dishes: z.array(z.object({
     id: z.string(),
     name: z.string(),
     price: z.number(),
-    rating: z.number().nullable(),
+    rating: z.number().optional(),
     spice_level: z.number().int(),
     prep_minutes: z.number().int(),
   }).strict()),
@@ -201,13 +201,12 @@ async function executeTool<T extends z.ZodType>(
       error: {
         code: knownError.code,
         message: knownError.message,
-        ...(knownError.details ? { details: knownError.details } : {}),
+        details: knownError.details ?? {},
       },
     };
     return {
       isError: true,
-      content: [{ type: 'text', text: `${knownError.code}: ${knownError.message}` }],
-      structuredContent: output,
+      content: [{ type: 'text', text: JSON.stringify(output.error) }],
     };
   }
 }
@@ -252,10 +251,13 @@ export function createMcpServer(userId: string): McpServer {
         id: restaurant.id,
         name: restaurant.name,
         cuisine: restaurant.cuisine,
-        rating: restaurant.rating,
+        ...(restaurant.rating === null ? {} : { rating: restaurant.rating }),
         is_open: restaurant.is_open,
         eta_minutes: restaurant.eta_minutes,
-        matching_dishes: restaurant.matching_dishes,
+        matching_dishes: restaurant.matching_dishes.map(({ rating, ...dish }) => ({
+          ...dish,
+          ...(rating === null ? {} : { rating }),
+        })),
       })),
     };
   }));
@@ -271,7 +273,13 @@ export function createMcpServer(userId: string): McpServer {
       excludeAllergens: input.exclude_allergens,
     });
     if (!menu) throw new McpToolError('NOT_FOUND', errorMessage('NOT_FOUND'));
-    return menu;
+    return {
+      ...menu,
+      dishes: menu.dishes.map(({ rating, ...dish }) => ({
+        ...dish,
+        ...(rating === null ? {} : { rating }),
+      })),
+    };
   }));
 
   server.registerTool('add_to_cart', {

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { env } from '../src/config/env.js';
 
 const mocks = vi.hoisted(() => {
@@ -57,6 +59,12 @@ function mcpRequest(
     : testRequest.set('Authorization', `Bearer ${options.token}`);
 }
 
+function parseToolError(result: { content: Array<{ type: string; text?: string }> }) {
+  const text = result.content.find((item) => item.type === 'text')?.text;
+  if (!text) throw new Error('Missing tool error text');
+  return JSON.parse(text) as { code: string; message: string; details?: Record<string, unknown> };
+}
+
 beforeEach(() => {
   mocks.poolQuery.mockReset();
   mocks.clientQuery.mockReset();
@@ -96,6 +104,196 @@ describe('stateless MCP endpoint', () => {
     expect(response.body.result.tools.every((tool: { outputSchema?: { additionalProperties?: boolean } }) =>
       tool.outputSchema?.additionalProperties === false,
     )).toBe(true);
+  });
+
+  it('returns MCP tool errors to the official client without structured content', async () => {
+    const httpServer = app.listen(0);
+    await new Promise<void>((resolve) => httpServer.once('listening', resolve));
+    const address = httpServer.address();
+    if (!address || typeof address === 'string') throw new Error('Test server did not bind a TCP port');
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${address.port}/mcp`),
+      { requestInit: { headers: { Authorization: `Bearer ${tokenFor(USER_A)}` } } },
+    );
+    const client = new Client({ name: 'mcp-test-client', version: '1.0.0' });
+
+    try {
+      await client.connect(transport);
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name).sort()).toEqual([
+        'add_to_cart',
+        'cancel_order',
+        'get_menu',
+        'place_order',
+        'preview_order',
+        'search_restaurants',
+        'track_order',
+        'view_cart',
+      ]);
+
+      const searchTool = tools.find((tool) => tool.name === 'search_restaurants');
+      const menuTool = tools.find((tool) => tool.name === 'get_menu');
+      expect(JSON.stringify(searchTool?.inputSchema)).not.toContain('"$ref"');
+      expect(JSON.stringify([
+        searchTool?.outputSchema,
+        menuTool?.outputSchema,
+      ])).not.toContain('"type":["number","null"]');
+
+      mocks.connect.mockResolvedValue(mocks.client);
+      mocks.clientQuery.mockImplementation(async (sql: string) => {
+        const statement = sql.toLowerCase().replace(/\s+/g, ' ').trim();
+        if (['begin', 'commit', 'rollback'].includes(statement)) return { rows: [] };
+        if (statement.includes('select city, diet, allergens from users')) {
+          return { rows: [{ city: 'Pune', diet: 'veg', allergens: [] }] };
+        }
+        if (statement.includes('from dishes d') && statement.includes('for share of d, r')) {
+          return {
+            rows: [{
+              id: 'D001',
+              restaurant_id: 'R001',
+              restaurant_city: 'Pune',
+              restaurant_is_open: true,
+              veg_type: 'veg',
+              jain_friendly: true,
+              allergens: ['peanut'],
+            }],
+          };
+        }
+        if (statement.startsWith('insert into carts')) return { rows: [] };
+        if (statement.includes('from carts where user_id =')) {
+          return {
+            rows: [{
+              id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              restaurant_id: null,
+              version: 0,
+              extra_allergens: [],
+            }],
+          };
+        }
+        throw new Error(`Unexpected SQL in MCP client test: ${statement}`);
+      });
+
+      const allergenResult = await client.callTool({
+        name: 'add_to_cart',
+        arguments: {
+          dish_id: 'D001',
+          quantity: 1,
+          mode: 'add',
+          exclude_allergens: ['peanuts'],
+        },
+      });
+      expect(allergenResult.isError).toBe(true);
+      expect(allergenResult.structuredContent).toBeUndefined();
+      const allergenText = allergenResult.content.find((item) => item.type === 'text');
+      if (allergenText?.type !== 'text') throw new Error('Missing allergen error text');
+      expect(JSON.parse(allergenText.text)).toMatchObject({
+        code: 'ALLERGEN_CONFLICT',
+        message: expect.any(String),
+        details: {},
+      });
+
+      mocks.clientQuery.mockReset();
+      mocks.clientQuery.mockImplementation(async (sql: string) => {
+        const statement = sql.toLowerCase().replace(/\s+/g, ' ').trim();
+        if (['begin', 'commit', 'rollback'].includes(statement)) return { rows: [] };
+        if (statement.includes('from carts where user_id =')) {
+          return {
+            rows: [{
+              id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              restaurant_id: 'R001',
+              version: 3,
+              extra_allergens: [],
+            }],
+          };
+        }
+        if (statement.includes('from order_previews p') && statement.includes('for update')) {
+          return {
+            rows: [{
+              confirmation_id: PREVIEW_ID,
+              user_id: USER_A,
+              cart_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+              cart_version: 3,
+              snapshot: {
+                restaurant_id: 'R001',
+                address: '12 Sample Road',
+                total: 2500,
+                eta_minutes: 20,
+                eta_is_approximate: false,
+                items: [{ dish_id: 'D001', name: 'Paneer Dish', unit_price: 2500, quantity: 1 }],
+              },
+              total: '2500.00',
+              max_total: '3000.00',
+              level: 1,
+              expired: false,
+              consumed_at: null,
+            }],
+          };
+        }
+        if (statement.includes('from users where id =')) {
+          return {
+            rows: [{
+              address: '12 Sample Road',
+              city: 'Pune',
+              lat: 18.52,
+              lng: 73.85,
+              diet: 'veg',
+              allergens: [],
+              budget: '3000.00',
+            }],
+          };
+        }
+        if (statement.includes('from cart_items ci')) {
+          return {
+            rows: [{
+              dish_id: 'D001',
+              restaurant_id: 'R001',
+              restaurant_city: 'Pune',
+              restaurant_is_open: true,
+              restaurant_lat: 18.52,
+              restaurant_lng: 73.85,
+              name: 'Paneer Dish',
+              veg_type: 'veg',
+              jain_friendly: true,
+              allergens: [],
+              price: '2500.00',
+              quantity: 1,
+              prep_minutes: 20,
+            }],
+          };
+        }
+        if (statement.startsWith('update order_previews')) return { rows: [] };
+        if (statement.startsWith('insert into order_previews')) {
+          return {
+            rows: [{
+              confirmation_id: '44444444-4444-4444-8444-444444444444',
+              expires_at: new Date('2026-12-23T12:00:00.000Z'),
+            }],
+          };
+        }
+        throw new Error(`Unexpected SQL in MCP client test: ${statement}`);
+      });
+
+      const reconfirmResult = await client.callTool({
+        name: 'place_order',
+        arguments: { confirmation_id: PREVIEW_ID },
+      });
+      expect(reconfirmResult.isError).toBe(true);
+      expect(reconfirmResult.structuredContent).toBeUndefined();
+      const reconfirmText = reconfirmResult.content.find((item) => item.type === 'text');
+      if (reconfirmText?.type !== 'text') throw new Error('Missing reconfirmation error text');
+      expect(JSON.parse(reconfirmText.text)).toMatchObject({
+        code: 'RECONFIRM_REQUIRED',
+        message: expect.any(String),
+        details: {
+          confirmation_id: '44444444-4444-4444-8444-444444444444',
+        },
+      });
+    } finally {
+      await client.close();
+      await new Promise<void>((resolve, reject) => {
+        httpServer.close((error) => error ? reject(error) : resolve());
+      });
+    }
   });
 
   it('uses the token owner for filtered restaurant search and returns no descriptions', async () => {
@@ -255,7 +453,7 @@ describe('stateless MCP endpoint', () => {
     }, { token: tokenFor(USER_A) });
 
     expect(response.body.result.isError).toBe(true);
-    expect(response.body.result.structuredContent.error.code).toBe('NOT_FOUND');
+    expect(parseToolError(response.body.result).code).toBe('NOT_FOUND');
     expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A, 'R999']);
   });
 
@@ -402,7 +600,7 @@ describe('stateless MCP endpoint', () => {
     }, { token: tokenFor(USER_A) });
 
     expect(response.body.result.isError).toBe(true);
-    expect(response.body.result.structuredContent.error.code).toBe('NOT_CANCELLABLE');
+    expect(parseToolError(response.body.result).code).toBe('NOT_CANCELLABLE');
     expect(
       mocks.clientQuery.mock.calls.some(([sql]) =>
         String(sql).startsWith('update orders set cancelled_at'),
