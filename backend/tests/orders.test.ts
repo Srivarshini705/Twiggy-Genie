@@ -371,4 +371,35 @@ describe('checkout and order history', () => {
     expect(response.status).toBe(400);
     expect(mocks.connect).not.toHaveBeenCalled();
   });
+
+  it('cancels a PLACED order through the REST endpoint', async () => {
+    mocks.connect.mockResolvedValue(mocks.client);
+    mocks.clientQuery.mockImplementation(async (sql: string, values?: unknown[]) => {
+      const statement = sql.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (['begin', 'commit', 'rollback'].includes(statement)) return { rows: [] };
+      if (statement.includes('from orders where id = $1 and user_id = $2')) {
+        expect(values).toEqual([ORDER_ID, USER_A]);
+        return {
+          rows: [{
+            id: ORDER_ID,
+            placed_at: new Date(),
+            cancelled_at: null,
+            eta_minutes: 60,
+          }],
+        };
+      }
+      if (statement.startsWith('update orders set cancelled_at')) {
+        return { rows: [{ id: ORDER_ID }] };
+      }
+      throw new Error(`Unexpected SQL in cancel test: ${statement}`);
+    });
+
+    const response = await request(app)
+      .post(`/api/orders/${ORDER_ID}/cancel`)
+      .set('Authorization', `Bearer ${tokenFor(USER_A)}`)
+      .send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ order_id: ORDER_ID, status: 'CANCELLED' });
+  });
 });

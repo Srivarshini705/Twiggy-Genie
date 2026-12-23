@@ -12,6 +12,7 @@
     "seed": "tsx src/db/seed.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "bcryptjs": "^3.0.3",
     "csv-parse": "^7.0.3",
     "dotenv": "^16.4.7",

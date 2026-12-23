@@ -6,6 +6,7 @@ import chatRouter from './routes/chat.js';
 import orderRouter from './routes/orders.js';
 import profileRouter from './routes/profile.js';
 import restaurantRouter from './routes/restaurants.js';
+import mcpRouter from './routes/mcp.js';
 
 const app = express();
 
@@ -23,5 +24,6 @@ app.use('/api/restaurants', restaurantRouter);
 app.use('/api/cart', cartRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/orders', orderRouter);
+app.use(mcpRouter);
 
 export default app;

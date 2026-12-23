@@ -20,8 +20,8 @@ vi.mock('../src/db/pool.js', () => ({
   },
 }));
 
-vi.mock('../src/routes/cart.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/routes/cart.js')>();
+vi.mock('../src/services/cart.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/cart.js')>();
   return {
     ...actual,
     getCartForUser: mocks.getCart,
@@ -30,8 +30,8 @@ vi.mock('../src/routes/cart.js', async (importOriginal) => {
   };
 });
 
-vi.mock('../src/routes/orders.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/routes/orders.js')>();
+vi.mock('../src/services/orders.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/orders.js')>();
   return {
     ...actual,
     createOrderPreviewForUser: mocks.createPreview,

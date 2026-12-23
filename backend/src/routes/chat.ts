@@ -10,13 +10,13 @@ import {
   CartRuleError,
   getCartForUser,
   setCartItemQuantityForUser,
-} from './cart.js';
+} from '../services/cart.js';
 import {
   createOrderPreviewForUser,
   getPendingOrderPreviewForUser,
   OrderRuleError,
   placeOrderForUser,
-} from './orders.js';
+} from '../services/orders.js';
 import { dishAllowedForDiet, hasAllergenConflict, type Diet } from '../guardrails/dish.js';
 
 const requestSchema = z.object({ message: z.string().trim().min(1).max(1000) }).strict();

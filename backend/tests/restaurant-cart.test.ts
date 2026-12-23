@@ -38,6 +38,31 @@ const RESTAURANT = {
   price_band: '2',
   open_hours: '10:00-23:00',
 };
+const SEARCH_ROW = {
+  diet: 'veg',
+  user_allergens: [],
+  user_lat: 18.52,
+  user_lng: 73.85,
+  restaurant_id: RESTAURANT.id,
+  restaurant_name: RESTAURANT.name,
+  city: RESTAURANT.city,
+  cuisine: RESTAURANT.cuisine,
+  rating: RESTAURANT.rating,
+  is_open: RESTAURANT.is_open,
+  price_band: RESTAURANT.price_band,
+  open_hours: RESTAURANT.open_hours,
+  restaurant_lat: 18.52,
+  restaurant_lng: 73.85,
+  dish_id: 'D001',
+  dish_name: 'Masala Dosa',
+  veg_type: 'veg',
+  jain_friendly: true,
+  spice_level: 1,
+  allergens: [],
+  price: '100.00',
+  prep_minutes: 10,
+  dish_rating: '4.5',
+};
 const PROFILE = { city: 'Pune', diet: 'veg', allergens: [] };
 const DISH = {
   id: 'D001',
@@ -122,7 +147,9 @@ function configureCartClient(options?: {
         ],
       };
     }
-    if (statement.includes('from carts c left join restaurants r')) return { rows: [cart] };
+    if (statement.includes('from carts c') && statement.includes('left join restaurants r')) {
+      return { rows: [cart] };
+    }
     if (statement.includes('select quantity from cart_items')) {
       const quantity = options?.itemQuantity;
       return { rows: quantity ? [{ quantity }] : [] };
@@ -151,16 +178,23 @@ describe('restaurant search and menu', () => {
   });
 
   it('searches restaurants in the authenticated user city with query filters', async () => {
-    mocks.poolQuery.mockResolvedValueOnce({ rows: [RESTAURANT] });
+    mocks.poolQuery.mockResolvedValueOnce({ rows: [SEARCH_ROW] });
 
     const response = await request(app)
       .get('/api/restaurants?cuisine=Indian&query=Chaat&is_open=true')
       .set('Authorization', `Bearer ${tokenFor(USER_A)}`);
 
     expect(response.status).toBe(200);
-    expect(response.body.restaurants).toEqual([RESTAURANT]);
+    expect(response.body.restaurants[0]).toMatchObject({
+      id: RESTAURANT.id,
+      name: RESTAURANT.name,
+      city: RESTAURANT.city,
+      cuisine: RESTAURANT.cuisine,
+      is_open: true,
+      matching_dishes: [{ id: 'D001', name: 'Masala Dosa' }],
+    });
     expect(mocks.poolQuery.mock.calls[0][0]).toContain('lower(r.city) = lower(u.city)');
-    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A, true, 'Indian', 'Chaat']);
+    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A]);
     expect(mocks.poolQuery.mock.calls[0][1]).not.toContain(USER_B);
   });
 
@@ -172,7 +206,7 @@ describe('restaurant search and menu', () => {
       .set('Authorization', `Bearer ${tokenFor(USER_A)}`);
 
     expect(response.status).toBe(200);
-    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A, true, null, null]);
+    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A]);
 
     const invalid = await request(app)
       .get(`/api/restaurants?city=${encodeURIComponent('Mumbai')}`)
@@ -183,7 +217,7 @@ describe('restaurant search and menu', () => {
 
   it('can explicitly search for closed restaurants', async () => {
     mocks.poolQuery.mockResolvedValueOnce({
-      rows: [{ ...RESTAURANT, is_open: false }],
+      rows: [{ ...SEARCH_ROW, is_open: false }],
     });
 
     const response = await request(app)
@@ -192,7 +226,22 @@ describe('restaurant search and menu', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.restaurants[0].is_open).toBe(false);
-    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A, false, null, null]);
+    expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A]);
+  });
+
+  it('applies price, rating, vegetarian, and ETA filters to compatible dishes', async () => {
+    mocks.poolQuery.mockResolvedValueOnce({ rows: [SEARCH_ROW] });
+
+    const response = await request(app)
+      .get('/api/restaurants?veg=true&max_price=100&min_rating=4.5&max_eta=20')
+      .set('Authorization', `Bearer ${tokenFor(USER_A)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.restaurants).toHaveLength(1);
+    expect(response.body.restaurants[0].eta_minutes).toBe(10);
+    expect(response.body.restaurants[0].matching_dishes).toEqual([
+      expect.objectContaining({ id: 'D001', price: 100 }),
+    ]);
   });
 
   it('filters menu dishes by the authenticated profile diet and normalized allergens', async () => {
@@ -429,9 +478,12 @@ describe('cart endpoints', () => {
     expect(response.body.cart.items).toEqual([]);
     expect(
       mocks.clientQuery.mock.calls.some(([sql]) =>
-        String(sql).includes("set restaurant_id = null, extra_allergens = '{}'"),
+        String(sql).includes('set restaurant_id = null,'),
       ),
     ).toBe(true);
+    expect(
+      mocks.clientQuery.mock.calls.some(([sql]) => String(sql).includes("extra_allergens = '{}'")),
+    ).toBe(false);
   });
 
   it('clears only the token owner cart', async () => {
