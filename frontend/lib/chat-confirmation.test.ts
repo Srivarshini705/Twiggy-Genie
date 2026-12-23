@@ -1,10 +1,80 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  affirmationIntent,
   callConfirmedOrderIfPreviewMatches,
+  CART_REPLACEMENT_PROMPT,
+  getPendingCartReplacement,
   isWholeMessageAffirmation,
 } from './chat-confirmation';
 
 describe('chat order confirmation gate', () => {
+  it('routes yes to cart replacement when the immediately pending action is replacement', () => {
+    const messages = [
+      {
+        role: 'assistant',
+        parts: [{
+          type: 'dynamic-tool',
+          toolName: 'add_to_cart',
+          state: 'output-available',
+          output: {
+            isError: true,
+            code: 'DIFFERENT_RESTAURANT',
+            replacement_confirmation_required: true,
+            retry_input: {
+              dish_id: 'dish-1',
+              quantity: 2,
+              mode: 'set',
+            },
+          },
+        }, {
+          type: 'text',
+          text: CART_REPLACEMENT_PROMPT,
+        }],
+      },
+      { role: 'user', parts: [{ type: 'text', text: 'yes' }] },
+    ];
+    const replacement = getPendingCartReplacement(messages, 1);
+
+    expect(replacement).toEqual({
+      dish_id: 'dish-1',
+      quantity: 2,
+      mode: 'set',
+    });
+    expect(affirmationIntent('yes', replacement !== null)).toBe('replace_cart');
+    expect(affirmationIntent('yes', false)).toBe('place_order');
+  });
+
+  it('keeps a repeated replacement question pending, but clears it after a different response', () => {
+    const marker = {
+      type: 'tool-add_to_cart',
+      state: 'output-available',
+      output: {
+        code: 'DIFFERENT_RESTAURANT',
+        replacement_confirmation_required: true,
+        retry_input: { dish_id: 'dish-1', quantity: 1, mode: 'add' },
+      },
+    };
+    const repeatedQuestion = [
+      { role: 'assistant', parts: [marker, { type: 'text', text: CART_REPLACEMENT_PROMPT }] },
+      { role: 'user', parts: [{ type: 'text', text: 'what does replace mean?' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: CART_REPLACEMENT_PROMPT }] },
+      { role: 'user', parts: [{ type: 'text', text: 'yes' }] },
+    ];
+    const cancelled = [
+      { role: 'assistant', parts: [marker, { type: 'text', text: CART_REPLACEMENT_PROMPT }] },
+      { role: 'user', parts: [{ type: 'text', text: 'no' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Okay, I will keep your cart.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'yes' }] },
+    ];
+
+    expect(getPendingCartReplacement(repeatedQuestion, 3)).toEqual({
+      dish_id: 'dish-1',
+      quantity: 1,
+      mode: 'add',
+    });
+    expect(getPendingCartReplacement(cancelled, 3)).toBeNull();
+  });
+
   it.each(['yes', ' YES ', 'confirm', 'Haan'])(
     'accepts a whole-message affirmation: %s',
     (message) => {
