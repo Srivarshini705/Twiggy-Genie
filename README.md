@@ -1,4 +1,8 @@
 # Twiggy Genie
+## Live Deployment
+
+- **Frontend (Vercel):** https://twiggy-genie-eta-beige.vercel.app
+- **Backend / API (Render):** https://twiggy-genie-64g8.onrender.com
 
 Run the live agent evaluation with `npm run eval -- --limit 25`. It uses an isolated eval identity, resets its cart between intents, and never confirms an order.
 
