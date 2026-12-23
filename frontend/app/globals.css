@@ -49,7 +49,6 @@ h3 { margin: 0; font-size: 1.05rem; }
 .quiet-button { color: #64736a; background: transparent; }
 .quiet-button:hover:not(:disabled) { background: #f1f3ef; }
 .danger-text { color: var(--red); }
-.fine-print { margin: 20px 0 0; color: #909b93; font-size: .73rem; line-height: 1.5; }
 
 .app-shell { width: min(1320px, 100%); margin: 0 auto; padding: 0 32px 38px; }
 .topbar { display: flex; min-height: 76px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
@@ -65,6 +64,7 @@ h3 { margin: 0; font-size: 1.05rem; }
 .tabs button { padding: 9px 18px; }
 .tabs button.active { color: var(--green-dark); background: #fff; box-shadow: 0 2px 5px #20352c0e; }
 .content-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(330px, .8fr); gap: 18px; align-items: start; }
+.discover-grid { grid-template-columns: minmax(0, 1.15fr) minmax(320px, .95fr) minmax(270px, .8fr); }
 .panel { min-width: 0; padding: 24px; background: var(--white); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 5px 18px #253d2c07; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .panel-heading .eyebrow { margin-bottom: 5px; }
@@ -92,6 +92,21 @@ h3 { margin: 0; font-size: 1.05rem; }
 .add-button { padding: 7px 12px; color: var(--green-dark); background: var(--mint); border: 0; border-radius: 9px; font-weight: 700; }
 .add-button:hover:not(:disabled) { background: #d4e7d9; }
 .assistant-panel { display: flex; min-height: 560px; flex-direction: column; }
+.live-cart-panel { display: flex; flex-direction: column; }
+.live-cart-items { display: grid; gap: 8px; }
+.live-cart-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.live-cart-item-heading, .live-cart-item-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.live-cart-item-heading { min-width: 0; }
+.live-cart-item-heading > strong { overflow-wrap: anywhere; }
+.live-cart-item-heading .quiet-button { padding: 5px; font-size: .72rem; }
+.live-cart-item-controls { justify-content: flex-start; margin-top: 6px; }
+.live-cart-item-controls label { width: 64px; }
+.live-cart-item-controls input { padding: 7px; }
+.live-cart-item-controls .secondary-button { padding: 7px 9px; font-size: .75rem; }
+.live-cart-item-controls > strong { margin-left: auto; font-size: .82rem; white-space: nowrap; }
+.live-cart-preview-button { width: 100%; margin-top: 14px; }
+.budget-warning { margin: 12px 0 0; padding: 10px; color: #8d4038; background: #fbedeb; border-radius: 9px; font-size: .78rem; line-height: 1.45; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
 .assistant-spark { color: #7ca789; font-size: 1.4rem; }
 .chat-log { display: flex; min-height: 250px; max-height: 440px; flex: 1; flex-direction: column; gap: 10px; overflow-y: auto; padding: 12px 2px; }
 .chat-empty { display: grid; flex: 1; place-content: center; justify-items: center; color: #8e9b91; text-align: center; }
@@ -106,7 +121,14 @@ h3 { margin: 0; font-size: 1.05rem; }
 .chat-content pre { overflow-x: auto; padding: 10px; background: #e9eee8; border-radius: 8px; }
 .chat-message.user { align-self: flex-end; color: #fff; background: var(--green); border-bottom-right-radius: 4px; }
 .chat-message.assistant { align-self: flex-start; background: #f3f5f0; border-bottom-left-radius: 4px; }
-.trace { display: block; margin-top: 8px; color: #829087; font-size: .66rem; }
+.tool-trace { margin-top: 8px; color: #829087; font-size: .7rem; }
+.tool-trace summary { cursor: pointer; list-style-position: inside; }
+.tool-trace ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.tool-trace li { display: flex; align-items: center; gap: 7px; }
+.trace-mark { display: inline-grid; width: 16px; height: 16px; place-items: center; border-radius: 50%; font-size: .7rem; font-weight: 800; }
+.trace-mark.success { color: #2f7048; background: #e4f2e7; }
+.trace-mark.failed { color: #a53d36; background: #f9e9e7; }
+.trace-mark.working { color: #7b7760; background: #f2efdf; }
 .chat-candidate { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; padding-top: 8px; border-top: 1px solid #e4e9e2; }
 .chat-candidate span { display: grid; gap: 3px; }
 .chat-confirm-hint { padding: 10px; color: #6b663a; background: #fbf7e9; border-radius: 10px; font-size: .76rem; line-height: 1.45; }
@@ -128,7 +150,7 @@ h3 { margin: 0; font-size: 1.05rem; }
 .preview-card .panel-heading > strong { font-size: 1.2rem; }
 .order-item { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e9eee7; font-size: .87rem; }
 .preview-card .primary-button { width: 100%; margin-top: 12px; }
-.guardrail-note { padding: 10px; color: #765a22; background: #fbf3dc; border-radius: 9px; font-size: .8rem; line-height: 1.5; }
+.confirmation-note { margin: 10px 0; color: #765a22; font-size: .78rem; line-height: 1.4; }
 .order-grid { grid-template-columns: minmax(0, 1fr) minmax(300px, .75fr); }
 .order-list-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 15px; padding: 14px 3px; color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid var(--line); text-align: left; }
 .order-list-row > span:first-child { display: grid; gap: 4px; }
@@ -141,11 +163,15 @@ h3 { margin: 0; font-size: 1.05rem; }
 .profile-form .profile-fields > label:last-child { grid-column: 1 / -1; }
 .profile-form > .primary-button { justify-self: start; min-width: 160px; }
 .two-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.footer-note { padding: 22px 4px 0; color: #8a958d; font-size: .72rem; line-height: 1.5; }
 
+@media (max-width: 1120px) {
+  .discover-grid { grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); }
+  .discover-panel { grid-column: 1 / -1; }
+}
 @media (max-width: 880px) {
   .app-shell { padding: 0 20px 28px; }
   .content-grid, .order-grid { grid-template-columns: 1fr; }
+  .discover-panel { grid-column: auto; }
   .assistant-panel { min-height: 440px; }
 }
 @media (max-width: 600px) {

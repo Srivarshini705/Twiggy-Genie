@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  isMakeItTwoMessage,
   failedMcpToolResult,
-  makeQuantityTwoInput,
   McpToolTimeoutError,
   updateCartAndPreview,
   withMcpToolTimeout,
@@ -10,20 +8,6 @@ import {
 import { callConfirmedOrderIfPreviewMatches } from './chat-confirmation';
 
 describe('chat MCP tool safeguards', () => {
-  it('recognizes a standalone make-it-two edit only', () => {
-    expect(isMakeItTwoMessage('make it two')).toBe(true);
-    expect(isMakeItTwoMessage('Please make it 2.')).toBe(true);
-    expect(isMakeItTwoMessage('make it two but less spicy')).toBe(false);
-  });
-
-  it('builds a set-quantity request rather than an additive request', () => {
-    expect(makeQuantityTwoInput('D001')).toEqual({
-      dish_id: 'D001',
-      quantity: 2,
-      mode: 'set',
-    });
-  });
-
   it('creates a current preview after changing quantity so a subsequent yes can place that order', async () => {
     const calls: string[] = [];
     const previewId = 'preview-1';

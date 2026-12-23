@@ -7,18 +7,6 @@ export class McpToolTimeoutError extends Error {
   }
 }
 
-export function isMakeItTwoMessage(message: string): boolean {
-  return /^(?:please\s+)?make it (?:two|2)[.!]?$/i.test(message.trim());
-}
-
-export function makeQuantityTwoInput(dishId: string): {
-  dish_id: string;
-  quantity: 2;
-  mode: 'set';
-} {
-  return { dish_id: dishId, quantity: 2, mode: 'set' };
-}
-
 function isToolErrorResult(result: unknown): boolean {
   return (
     typeof result === 'object' &&
