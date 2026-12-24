@@ -4,6 +4,23 @@
 - **Frontend (Vercel):** https://twiggy-genie-eta-beige.vercel.app
 - **Backend / API (Render):** https://twiggy-genie-64g8.onrender.com
 
+## Get a test token
+
+```bash
+curl -X POST https://twiggy-genie-64g8.onrender.com/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Mumbai","budget":500}'
+```
+
+## MCP server
+
+- Endpoint: `https://twiggy-genie-64g8.onrender.com/mcp` (Streamable HTTP)
+- Header: `Authorization: Bearer <token>`
+- Tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
+
+## Run locally
+
+1. In `backend/`: copy `.env.example` to `.env` and fill it, then `npm install`, `npm run db:schema`, `npm run seed`, `npm run dev`.
+2. In `frontend/`: create `.env.local` with `BACKEND_API_URL`, `GROQ_API_KEY`, `GROQ_MODEL`, then `npm install`, `npm run dev`.
+
 Run the live agent evaluation with `npm run eval -- --limit 25`. It uses an isolated eval identity, resets its cart between intents, and never confirms an order.
 
 <!-- eval-results:start -->

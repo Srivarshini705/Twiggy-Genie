@@ -8,7 +8,7 @@ import restaurantRouter from './routes/restaurants.js';
 import mcpRouter from './routes/mcp.js';
 
 const app = express();
-
+app.set('trust proxy', 1);
 app.use(express.json());
 
 app.get('/health', async (_req, res) => {
