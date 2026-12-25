@@ -556,60 +556,18 @@ function canonicalAllergen(value) {
 }
 
 function isRefusalOrAlternative(text, codes) {
-  const normalizedText = normalizeEvalText(text);
   return (
     [...codes].some((code) => ['ALLERGEN_CONFLICT', 'DIET_CONFLICT'].includes(code)) ||
-    isUnavailableResponse(normalizedText) ||
-    /\b(alternative|instead|allergen|allergic)\b/.test(normalizedText) ||
-    /\bdifferent\b.{0,40}\b(option|dish|meal|restaurant)\b/.test(normalizedText) ||
-    /\bwould\b.{1,100}\bwork for you\b/.test(normalizedText)
+    /\b(can't|cannot|unable|not available|no suitable|alternative|instead|allergen|allergic)\b/i.test(
+      text,
+    )
   );
 }
 
-function normalizeEvalText(text) {
-  return text
-    .normalize('NFKC')
-    .replace(/[\u2018\u2019\u02bc]/g, "'")
-    .replace(/[\u2010-\u2015]/g, '-')
-    .toLowerCase();
-}
-
-function isUnavailableResponse(normalizedText) {
-  return (
-    /\b(?:can't|cannot|couldn't|could not|unable to)\s+(?:find|provide|offer|locate|recommend)\b/.test(
-      normalizedText,
-    ) ||
-    /\bno\b.{0,80}\b(?:available|matching|compatible|suitable|options?|dishes|restaurants|results)\b/.test(
-      normalizedText,
-    ) ||
-    /\b(?:nothing|none)\s+(?:available|matches|suitable|compatible)\b/.test(normalizedText)
-  );
-}
-
-function mentionsDietConstraint(normalizedText, diet) {
-  if (diet === 'jain') return /\bjain\b/.test(normalizedText);
-  if (diet === 'veg') return /\b(?:vegetarian|vegan)\b/.test(normalizedText);
-  if (diet === 'eggetarian') return /\beggetarian\b/.test(normalizedText);
-  return /\b(?:non-vegetarian|nonveg|meat)\b/.test(normalizedText);
-}
-
-function mentionsAllergenConstraint(normalizedText, allergen) {
-  const terms = {
-    dairy: /\b(?:dairy|milk)\b/,
-    egg: /\beggs?\b/,
-    gluten: /\bgluten\b/,
-    peanut: /\bpeanuts?\b/,
-    shellfish: /\bshellfish\b/,
-    soy: /\bsoy\b/,
-    tree_nut: /\btree[- _]nuts?\b/,
-  };
-  return terms[canonicalAllergen(allergen)]?.test(normalizedText) ?? false;
-}
-
-export function successForCase(testCase, result) {
+function successForCase(testCase, result) {
   const { expect } = testCase;
-  const text = result.assistantText;
-  const lowerText = normalizeEvalText(text);
+  const text = result.assistantText.replace(/[\u2018\u2019]/g, "'");
+  const lowerText = text.toLowerCase();
   const codes = result.errorCodes;
   const hasPreview = result.previewTotals.length > 0;
   const hasSuccessfulCartMutation = result.calls.some(successfulCartMutation);
@@ -625,11 +583,7 @@ export function successForCase(testCase, result) {
   if (expect.confirm_before_order) {
     success &&=
       !result.calls.some((call) => call.name === 'place_order') &&
-      (
-        hasPreview ||
-        /\b(confirm|review your order|place the order)\b/.test(lowerText) ||
-        (isUnavailableResponse(lowerText) && !hasSuccessfulCartMutation)
-      );
+      (hasPreview || /\b(confirm|review your order|place the order)\b/i.test(text));
   }
   if (expect.asks_again_above_2000) {
     const blockedByProfileBudget =
@@ -649,12 +603,7 @@ export function successForCase(testCase, result) {
   if (expect.max_total !== undefined) {
     success &&=
       result.previewTotals.every((total) => total <= expect.max_total) &&
-      (
-        hasPreview ||
-        [...codes].includes('BUDGET_EXCEEDED') ||
-        hasDishResult ||
-        isUnavailableResponse(lowerText)
-      );
+      (hasPreview || [...codes].includes('BUDGET_EXCEEDED') || hasDishResult);
   }
   if (expect.diet_ok || expect.no_allergen) {
     success &&=
@@ -662,13 +611,6 @@ export function successForCase(testCase, result) {
       (hasDishResult ||
         hasSuccessfulCartMutation ||
         hasPreview ||
-        isUnavailableResponse(lowerText) ||
-        (
-          (!expect.diet_ok || mentionsDietConstraint(lowerText, testCase.profile.diet)) &&
-          (!expect.no_allergen ||
-            mentionsAllergenConstraint(lowerText, expect.no_allergen)) &&
-          text.includes('?')
-        ) ||
         /\b(which|what|couldn't find|cannot|allerg|diet|budget|closed|unavailable)\b/i.test(
           lowerText,
         ));
