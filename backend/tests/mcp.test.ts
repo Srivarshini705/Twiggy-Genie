@@ -350,6 +350,31 @@ describe('stateless MCP endpoint', () => {
           prep_minutes: 10,
           dish_rating: '4.6',
         },
+        {
+          diet: 'veg',
+          user_allergens: [],
+          user_lat: 18.52,
+          user_lng: 73.85,
+          restaurant_id: 'R002',
+          restaurant_name: 'No Matching Menu',
+          city: 'Pune',
+          cuisine: 'Indian',
+          rating: '4.5',
+          is_open: true,
+          price_band: '2',
+          open_hours: '10:00-23:00',
+          restaurant_lat: 18.52,
+          restaurant_lng: 73.85,
+          dish_id: 'D003',
+          dish_name: 'Expensive Special',
+          veg_type: 'veg',
+          jain_friendly: true,
+          spice_level: 1,
+          allergens: [],
+          price: '250.00',
+          prep_minutes: 10,
+          dish_rating: '4.6',
+        },
       ],
     });
 
@@ -366,6 +391,50 @@ describe('stateless MCP endpoint', () => {
     expect(JSON.stringify(response.body)).not.toContain('Untrusted restaurant description');
     expect(mocks.poolQuery.mock.calls[0][1]).toEqual([USER_A]);
     expect(mocks.poolQuery.mock.calls[0][1]).not.toContain(USER_B);
+  });
+
+  it('returns a closed-restaurant error instead of hiding a named closed restaurant', async () => {
+    const closedRestaurant = {
+      diet: 'nonveg',
+      user_allergens: [],
+      user_lat: 12.97,
+      user_lng: 77.59,
+      restaurant_id: 'R013',
+      restaurant_name: 'Spice Junction 13',
+      city: 'Bengaluru',
+      cuisine: 'Street Food',
+      rating: '3.6',
+      is_open: false,
+      price_band: '3',
+      open_hours: '10:00-23:00',
+      restaurant_lat: 12.91,
+      restaurant_lng: 77.53,
+      dish_id: 'D013',
+      dish_name: 'Dabeli',
+      veg_type: 'veg',
+      jain_friendly: false,
+      spice_level: 1,
+      allergens: [],
+      price: '120.00',
+      prep_minutes: 10,
+      dish_rating: '4.0',
+    };
+    mocks.poolQuery
+      .mockResolvedValueOnce({ rows: [closedRestaurant] })
+      .mockResolvedValueOnce({ rows: [closedRestaurant] });
+
+    const response = await mcpRequest('tools/call', {
+      name: 'search_restaurants',
+      arguments: { query: 'Spice Junction 13' },
+    }, { token: tokenFor(USER_A) });
+
+    expect(response.status).toBe(200);
+    expect(response.body.result.isError).toBe(true);
+    expect(parseToolError(response.body.result)).toMatchObject({
+      code: 'RESTAURANT_CLOSED',
+      message: expect.any(String),
+    });
+    expect(mocks.poolQuery).toHaveBeenCalledTimes(2);
   });
 
   it('returns a strict preview shape with server-calculated values', async () => {

@@ -175,6 +175,10 @@ function errorMessage(code: string): string {
   return messages[code] ?? 'The request could not be completed.';
 }
 
+function normalizeRestaurantName(value: string): string {
+  return value.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 function knownToolError(error: unknown): McpToolError | null {
   if (error instanceof McpToolError) return error;
   if (error instanceof CartRuleError || error instanceof OrderRuleError) {
@@ -233,7 +237,7 @@ export function createMcpServer(userId: string): McpServer {
       input.min_spice > input.max_spice) {
       throw new McpToolError('INVALID_INPUT', 'min_spice must be no greater than max_spice.');
     }
-    const restaurants = await searchRestaurantsForUser(userId, {
+    const filters = {
       query: input.query,
       cuisine: input.cuisine,
       isOpen: true,
@@ -244,8 +248,27 @@ export function createMcpServer(userId: string): McpServer {
       maxSpice: input.max_spice,
       minSpice: input.min_spice,
       excludeAllergens: input.exclude_allergens,
-      limit: input.limit,
+    };
+    const searchedRestaurants = await searchRestaurantsForUser(userId, {
+      ...filters,
+      limit: 50,
     });
+    const restaurants = searchedRestaurants
+      .filter((restaurant) => restaurant.matching_dishes.length > 0)
+      .slice(0, input.limit ?? 20);
+    if (restaurants.length === 0 && input.query) {
+      const requestedRestaurant = normalizeRestaurantName(input.query);
+      const closedRestaurants = await searchRestaurantsForUser(userId, {
+        query: input.query,
+        limit: 50,
+      });
+      if (closedRestaurants.some((restaurant) =>
+        !restaurant.is_open &&
+        normalizeRestaurantName(restaurant.name) === requestedRestaurant,
+      )) {
+        throw new McpToolError('RESTAURANT_CLOSED', errorMessage('RESTAURANT_CLOSED'));
+      }
+    }
     return {
       restaurants: restaurants.map((restaurant) => ({
         id: restaurant.id,

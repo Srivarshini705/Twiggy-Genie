@@ -72,7 +72,7 @@ Unknown routes return JSON 404. Malformed/oversized JSON requests return JSON 40
 
 ## MCP and agent
 
-The backend registers `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. The frontend chat model receives every tool except `place_order`; order placement is invoked by route code only after an explicit whole-message affirmation or the Confirm button, against the pending preview id. A high-value preview requires a second, separate confirmation.
+The backend registers `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. MCP restaurant search returns only open restaurants with at least one profile-compatible dish; an exact search for a closed restaurant returns `RESTAURANT_CLOSED` rather than an ambiguous empty result. The frontend chat model receives every tool except `place_order`; order placement is invoked by route code only after an explicit whole-message affirmation or the Confirm button, against the pending preview id. A high-value preview requires a second, separate confirmation.
 
 External MCP clients can call `place_order` themselves, so the backend enforces preview identity, expiry, cart version, current profile, budget, restaurant status, and transactional order rules, but cannot independently verify a user's intent in a third-party client.
 

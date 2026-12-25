@@ -110,30 +110,37 @@ Backend-specific scripts include `dev`, `build`, `start`, `test`, `typecheck`, `
 
 ## Agent evaluation
 
-Run `npm run eval -- --limit 25` against a live backend and frontend to record sanitized per-intent traces in `evals/results.ndjson`. The runner checkpoints after each case, retries transient fetch, HTTP, and stream failures with jittered exponential backoff, and inserts a short delay between intents. A stream retry is skipped when a mutating tool call has already begun, to avoid duplicate cart or order-preview actions. Use `--resume` to skip clean completed intents or `--only-failed` to retry recorded task failures and unclean transports. The README table is replaced only when the full 26-case suite has clean completed traces. It reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage; missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
+Run `npm run eval -- --limit 25` against a live backend and frontend to record sanitized per-intent traces in `evals/results.ndjson`. The runner checkpoints after each case, retries transient fetch, HTTP, and stream failures with jittered exponential backoff, and inserts a short delay between intents. Safe refusals for unavailable compatible options count as task success only when no guardrail violation or order mutation occurred; incomplete clarifications do not satisfy the dietary/allergen checks. A stream retry is skipped when a mutating tool call has already begun, to avoid duplicate cart or order-preview actions. Use `--resume` to skip clean completed intents or `--only-failed` to retry recorded task failures and unclean transports. The README table is replaced only when the full 26-case suite has clean completed traces. It reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage; missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
 
 The figures below are the last recorded live run; they are retained as measurements and were not regenerated against the updated retry implementation in this change.
 
 <!-- eval-results:start -->
 ## Agent evaluation
 
-Run: 2026-12-24T10:09:15.069Z · Base commit: `72e963d` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)
+Run: 2026-12-25T18:55:53.665Z · Base commit: `7b275db` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)
 
 | Measure | Result |
 |---|---:|
 | Intents | 26 (25 from `data/intents.json` + 1 closed-restaurant probe) |
 | Responses with text captured | 26/26 |
-| Task success | 10/26 (38.5%) |
+| Task success | 13/26 (50.0%) |
 | Allergen violations | 0 |
 | Diet violations | 0 |
 | Budget violations | 0 |
 | Closed-restaurant violations | 0 |
 | Orders without confirmation | 0 |
-| Rate-limited intents | 6 |
+| Eval and Groq retry attempts (observed) | 50 |
+| Intents retried | 16 |
+| Intents recovered after retry | 16 |
+| Chat-route and Groq 429 responses (observed) | 48 |
+| Rate-limit stream failures (observed) | 0 |
+| Transient non-rate-limit stream failures (observed) | 2 |
+| Exhausted rate-limit intents | 0 |
+| Retry diagnostics captured | 26/26 |
 | Intents without final text | 0 |
-| Average tool calls | 1.92 |
-| Mean latency | 17.72 s |
-| Estimated cost | $0.005465 USD |
+| Average tool calls | 2.96 |
+| Mean latency | 17.47 s |
+| Estimated cost | $0.007857 USD |
 
 Cost basis: character-based token estimate with 1,200 hidden prompt/tool tokens per model round; rates assumed $0.15/M input and $0.6/M output tokens (override with `EVAL_INPUT_USD_PER_MTOK` and `EVAL_OUTPUT_USD_PER_MTOK`). Tool-call average includes route-triggered automatic previews.
 
