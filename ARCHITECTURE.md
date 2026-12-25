@@ -76,7 +76,7 @@ The backend registers `search_restaurants`, `get_menu`, `add_to_cart`, `view_car
 
 External MCP clients can call `place_order` themselves, so the backend enforces preview identity, expiry, cart version, current profile, budget, restaurant status, and transactional order rules, but cannot independently verify a user's intent in a third-party client.
 
-Groq requests use the AI SDK's custom fetch at the chat route. HTTP 429 and 5xx responses are retried up to three times with exponential backoff and jitter; `Retry-After` seconds or HTTP dates are observed subject to a 10-second per-delay bound. Exhausted requests become a user-facing temporary-service error, not an asserted successful action. The stream includes actual retry counts, response classes, final status, and exhaustion state for the evaluator. `maxRetries: 0` prevents hidden duplicate SDK retries.
+Groq requests use the AI SDK's custom fetch at the chat route. HTTP 429 and 5xx responses and transient fetch failures are retried up to three times with exponential backoff and jitter; `Retry-After` seconds or HTTP dates are observed subject to a 10-second per-delay bound. Exhausted requests become a user-facing temporary-service error, not an asserted successful action. Sanitized error class/status details are logged, and retry diagnostics are emitted even when stream consumption fails. `maxRetries: 0` prevents hidden duplicate SDK retries.
 
 ## Guardrails and order lifecycle
 
@@ -99,7 +99,7 @@ Groq requests use the AI SDK's custom fetch at the chat route. HTTP 429 and 5xx 
 | `SIM_SPEED` | No | `30`, order status simulation speed |
 | `GROQ_API_KEY`, `GROQ_MODEL` | No | Accepted by backend config; chat provider configuration belongs in the frontend runtime |
 
-The frontend reads `BACKEND_API_URL` (defaults to `http://localhost:3000`), `GROQ_API_KEY`, `GROQ_MODEL` (defaults to `openai/gpt-oss-120b`), and optional `NEXT_PUBLIC_SITE_URL`. Frontend local dev/start scripts use port 3001. Eval variables include `EVAL_API_URL`, `EVAL_CHAT_URL`, `EVAL_DELAY_MS`, `EVAL_INPUT_USD_PER_MTOK`, and `EVAL_OUTPUT_USD_PER_MTOK`. See the root and workspace `.env.example` files for examples.
+The frontend reads `BACKEND_API_URL` (defaults to `http://localhost:3000`), `GROQ_API_KEY`, `GROQ_MODEL` (defaults to `openai/gpt-oss-120b`), and optional `NEXT_PUBLIC_SITE_URL`. Frontend local dev/start scripts use port 3001. Eval variables include `EVAL_API_URL`, `EVAL_CHAT_URL`, `EVAL_DELAY_MS` (defaults to 1,000 ms), `EVAL_MAX_RETRIES`, `EVAL_RETRY_BASE_MS`, `EVAL_RETRY_MAX_MS`, `EVAL_INPUT_USD_PER_MTOK`, and `EVAL_OUTPUT_USD_PER_MTOK`. See the root and workspace `.env.example` files for examples.
 
 ## Commands
 
@@ -113,4 +113,4 @@ npm run build
 npm run eval -- --limit 25
 ```
 
-The root commands run each corresponding backend/frontend script. Backend additionally has `db:schema` and `seed`. The live eval writes sanitized traces to `evals/results.ndjson` and replaces the README `## Agent evaluation` section; do not treat an old table as a result for a new code revision.
+The root commands run each corresponding backend/frontend script. Backend additionally has `db:schema` and `seed`. The live eval writes sanitized traces to `evals/results.ndjson` after each case, retries transient fetch, HTTP, and stream failures with bounded jittered exponential backoff, and uses a 1-second default delay between intents. It avoids replaying stream failures after mutating tool calls. `npm run eval -- --resume` skips clean completed traces; `npm run eval -- --only-failed` retries recorded task failures and unclean transports. The runner replaces the README `## Agent evaluation` section only when all 26 canonical cases have clean completed traces; a partial run leaves the existing table untouched.

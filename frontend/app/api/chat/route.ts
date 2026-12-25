@@ -559,6 +559,17 @@ function isTransientServerError(error: unknown): boolean {
   return typeof status === 'number' && status >= 500 && status <= 599;
 }
 
+function streamErrorLogDetails(error: unknown): { name: string; code?: string; status?: number } {
+  if (!isRecord(error)) return { name: error instanceof Error ? error.name : typeof error };
+  const details: { name: string; code?: string; status?: number } = {
+    name: typeof error.name === 'string' ? error.name : 'UnknownError',
+  };
+  if (typeof error.code === 'string') details.code = error.code.slice(0, 80);
+  const status = typeof error.statusCode === 'number' ? error.statusCode : error.status;
+  if (typeof status === 'number') details.status = status;
+  return details;
+}
+
 function streamErrorMessage(error: unknown): string {
   if (isRateLimitError(error)) {
     return 'Genie is temporarily busy. I retried the request, but the assistant is still unavailable. Please try again shortly.';
@@ -897,13 +908,18 @@ export async function POST(request: Request): Promise<Response> {
       maxOutputTokens: 500,
       maxRetries: 0,
       abortSignal: AbortSignal.any([request.signal, AbortSignal.timeout(55_000)]),
-      onError: () => undefined,
+      onError: ({ error }) => {
+        console.warn('[genie] model stream failed', streamErrorLogDetails(error));
+      },
     });
 
     const mcpClient = client;
     const modelUiStream = toUIMessageStream({
       stream: result.stream,
-      onError: streamErrorMessage,
+      onError: (error) => {
+        console.warn('[genie] chat stream error', streamErrorLogDetails(error));
+        return streamErrorMessage(error);
+      },
     });
     const uiStream = createUIMessageStream({
       execute: async ({ writer }) => {
@@ -916,12 +932,12 @@ export async function POST(request: Request): Promise<Response> {
           }
         } finally {
           reader.releaseLock();
+          writer.write({
+            type: 'data-groq-retry-diagnostics',
+            data: { ...retryDiagnostics },
+            transient: true,
+          });
         }
-        writer.write({
-          type: 'data-groq-retry-diagnostics',
-          data: { ...retryDiagnostics },
-          transient: true,
-        });
       },
     });
     return createUIMessageStreamResponse({

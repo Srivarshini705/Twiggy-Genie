@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
@@ -10,7 +10,10 @@ const apiBase = (process.env.EVAL_API_URL || 'http://localhost:3000').replace(/\
 const chatUrl = process.env.EVAL_CHAT_URL || 'http://localhost:3001/api/chat';
 const inputRate = positiveRate(process.env.EVAL_INPUT_USD_PER_MTOK, 0.15);
 const outputRate = positiveRate(process.env.EVAL_OUTPUT_USD_PER_MTOK, 0.60);
-const delayMs = nonNegativeInteger(process.env.EVAL_DELAY_MS, 60_000);
+const delayMs = nonNegativeInteger(process.env.EVAL_DELAY_MS, 1_000);
+const maxRetries = nonNegativeInteger(process.env.EVAL_MAX_RETRIES, 3);
+const retryBaseMs = nonNegativeInteger(process.env.EVAL_RETRY_BASE_MS, 1_000);
+const retryMaxMs = nonNegativeInteger(process.env.EVAL_RETRY_MAX_MS, 15_000);
 const resultPath = path.join(root, 'evals', 'results.ndjson');
 const readJson = async (relativePath) =>
   JSON.parse(await readFile(path.join(root, relativePath), 'utf8'));
@@ -25,22 +28,114 @@ function nonNegativeInteger(value, fallback) {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-function parseLimit(args) {
-  const index = args.indexOf('--limit');
-  if (index < 0) return 25;
-  const value = Number(args[index + 1]);
-  if (!Number.isInteger(value) || value < 25) {
-    throw new Error('--limit must be an integer of at least 25.');
+export function parseOptions(args) {
+  let limit = 25;
+  let mode = 'fresh';
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--limit') {
+      const value = Number(args[index + 1]);
+      if (!Number.isInteger(value) || value < 25) {
+        throw new Error('--limit must be an integer of at least 25.');
+      }
+      limit = value;
+      index += 1;
+    } else if (args[index] === '--resume') {
+      if (mode !== 'fresh') throw new Error('Use either --resume or --only-failed, not both.');
+      mode = 'resume';
+    } else if (args[index] === '--only-failed') {
+      if (mode !== 'fresh') throw new Error('Use either --resume or --only-failed, not both.');
+      mode = 'only-failed';
+    } else {
+      throw new Error(`Unknown evaluation option: ${args[index]}`);
+    }
   }
-  return value;
+  return { limit, mode };
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function isTransientFetchError(error) {
+  if (!error || typeof error !== 'object') return false;
+  return (
+    ['AbortError', 'TimeoutError', 'TypeError', 'FetchError'].includes(error.name) ||
+    (typeof error.code === 'string' &&
+      ['ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ETIMEDOUT'].includes(error.code))
+  );
+}
+
+function retryAfterMs(value, now = Date.now()) {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? null : Math.max(0, date - now);
+}
+
+export function retryDelayMs(retryIndex, retryAfter, {
+  baseMs = retryBaseMs,
+  maxMs = retryMaxMs,
+  random = Math.random,
+  now = Date.now(),
+} = {}) {
+  const requestedDelay = retryAfterMs(retryAfter, now);
+  if (requestedDelay !== null && requestedDelay > maxMs) return null;
+  const exponentialCap = Math.min(maxMs, baseMs * 2 ** retryIndex);
+  const jitteredDelay = Math.min(
+    maxMs,
+    Math.floor(exponentialCap * (0.5 + random())),
+  );
+  return Math.max(jitteredDelay, requestedDelay ?? 0);
+}
+
+async function fetchWithRetry(url, options, {
+  maxRetryCount = maxRetries,
+  timeoutMs = 15_000,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = sleep,
+  random = Math.random,
+  onRetry = () => {},
+} = {}) {
+  let retryCount = 0;
+  while (true) {
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        ...options,
+        signal: options?.signal ?? AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      if (!isTransientFetchError(error) || retryCount >= maxRetryCount) throw error;
+      await sleepImpl(retryDelayMs(retryCount, null, { random }));
+      retryCount += 1;
+      onRetry('network');
+      continue;
+    }
+
+    const retryableStatus = response.status === 429 ||
+      (response.status >= 500 && response.status <= 599);
+    if (!retryableStatus || retryCount >= maxRetryCount) return response;
+
+    const delay = retryDelayMs(
+      retryCount,
+      response.headers.get('retry-after'),
+      { random },
+    );
+    if (delay === null) return response;
+    await response.arrayBuffer();
+    await sleepImpl(delay);
+    retryCount += 1;
+    onRetry(response.status === 429 ? 'rate-limit' : 'server-error');
+  }
 }
 
 function apiUrl(pathname) {
   return `${apiBase}${pathname}`;
 }
 
-async function requestJson(url, options, label) {
-  const response = await fetch(url, options);
+async function requestJson(url, options, label, retryOptions = {}) {
+  const response = await fetchWithRetry(url, options, retryOptions);
   if (!response.ok) throw new Error(`${label} failed (HTTP ${response.status}).`);
   try {
     return await response.json();
@@ -50,7 +145,7 @@ async function requestJson(url, options, label) {
 }
 
 async function setProfile(token, profile) {
-  const response = await fetch(apiUrl('/api/profile'), {
+  const response = await fetchWithRetry(apiUrl('/api/profile'), {
     method: 'PATCH',
     headers: {
       authorization: `Bearer ${token}`,
@@ -62,7 +157,7 @@ async function setProfile(token, profile) {
 }
 
 async function clearEvalCart(token) {
-  const response = await fetch(apiUrl('/api/cart'), {
+  const response = await fetchWithRetry(apiUrl('/api/cart'), {
     method: 'DELETE',
     headers: { authorization: `Bearer ${token}` },
   });
@@ -131,6 +226,8 @@ function collectToolCalls(events) {
       event.data &&
       typeof event.data === 'object' &&
       typeof event.data.retryAttempts === 'number' &&
+      (typeof event.data.networkFailures === 'number' ||
+        event.data.networkFailures === undefined) &&
       typeof event.data.rateLimitResponses === 'number' &&
       typeof event.data.transientServerErrors === 'number' &&
       typeof event.data.exhausted === 'boolean' &&
@@ -138,6 +235,7 @@ function collectToolCalls(events) {
     ) {
       retryDiagnostics = {
         retryAttempts: event.data.retryAttempts,
+        networkFailures: event.data.networkFailures ?? 0,
         rateLimitResponses: event.data.rateLimitResponses,
         transientServerErrors: event.data.transientServerErrors,
         exhausted: event.data.exhausted,
@@ -167,6 +265,180 @@ function collectToolCalls(events) {
     }
   }
   return { calls: [...callsById.values()], assistantText, streamErrors, retryDiagnostics };
+}
+
+const mutatingToolNames = new Set([
+  'add_to_cart',
+  'cancel_order',
+  'place_order',
+  'preview_order',
+]);
+
+function isRateLimitStreamError(collected) {
+  return (
+    collected.streamErrors.some((message) =>
+      /429|rate.?limit|too many requests|temporarily busy/i.test(message),
+    ) ||
+    (collected.retryDiagnostics?.exhausted === true &&
+      collected.retryDiagnostics.finalStatus === 429)
+  );
+}
+
+function isTransientStreamError(collected) {
+  return (
+    (collected.retryDiagnostics?.transientServerErrors ?? 0) > 0 ||
+    (collected.retryDiagnostics?.networkFailures ?? 0) > 0 ||
+    collected.streamErrors.some((message) =>
+      /temporar|try again|unavailable|could not complete|network|timeout|fetch|connection|internal|overloaded|busy/i.test(
+        message,
+      ),
+    )
+  );
+}
+
+function hasMutatingToolCall(calls) {
+  return calls.some((call) => mutatingToolNames.has(call.name));
+}
+
+export async function runChatWithRetries(testCase, token, {
+  fetchImpl = globalThis.fetch,
+  sleepImpl = sleep,
+  random = Math.random,
+  maxRetryCount = maxRetries,
+  baseMs = retryBaseMs,
+  maxMs = retryMaxMs,
+} = {}) {
+  const diagnostics = {
+    retryAttempts: 0,
+    networkFailures: 0,
+    rateLimitResponses: 0,
+    transientServerErrors: 0,
+    providerNetworkFailures: 0,
+    rateLimitStreamErrors: 0,
+    transientStreamErrors: 0,
+    providerRetryAttempts: 0,
+    providerRateLimitResponses: 0,
+    providerTransientServerErrors: 0,
+    exhausted: false,
+    finalFailure: null,
+    finalStatus: null,
+  };
+  const messageId = randomUUID();
+  let retryIndex = 0;
+
+  while (true) {
+    let response;
+    try {
+      response = await fetchImpl(chatUrl, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          messages: [{
+            id: messageId,
+            role: 'user',
+            parts: [{ type: 'text', text: testCase.text }],
+          }],
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch (error) {
+      diagnostics.networkFailures += 1;
+      if (!isTransientFetchError(error) || retryIndex >= maxRetryCount) {
+        diagnostics.exhausted = retryIndex >= maxRetryCount;
+        diagnostics.finalFailure = 'network';
+        return {
+          status: error?.name === 'TimeoutError' ? 'timeout' : 'request-failed',
+          events: [],
+          diagnostics,
+        };
+      }
+
+      await sleepImpl(retryDelayMs(retryIndex, null, { baseMs, maxMs, random }));
+      retryIndex += 1;
+      diagnostics.retryAttempts += 1;
+      continue;
+    }
+
+    if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+      if (response.status === 429) diagnostics.rateLimitResponses += 1;
+      else diagnostics.transientServerErrors += 1;
+      const delay = retryDelayMs(
+        retryIndex,
+        response.headers.get('retry-after'),
+        { baseMs, maxMs, random },
+      );
+      if (retryIndex >= maxRetryCount || delay === null) {
+        diagnostics.exhausted = true;
+        diagnostics.finalFailure = response.status === 429 ? 'rate-limit' : 'server-error';
+        diagnostics.finalStatus = response.status;
+        return { status: `HTTP ${response.status}`, events: [], diagnostics };
+      }
+
+      await response.arrayBuffer();
+      await sleepImpl(delay);
+      retryIndex += 1;
+      diagnostics.retryAttempts += 1;
+      continue;
+    }
+
+    if (!response.ok) {
+      return { status: `HTTP ${response.status}`, events: [], diagnostics };
+    }
+
+    let rawStream;
+    try {
+      rawStream = await response.text();
+    } catch {
+      diagnostics.finalFailure = 'stream-read';
+      return { status: 'stream-read-failed', events: [], diagnostics };
+    }
+    const events = parseSseEvents(rawStream);
+    const collected = collectToolCalls(events);
+    if (collected.retryDiagnostics) {
+      diagnostics.providerRetryAttempts += collected.retryDiagnostics.retryAttempts;
+      diagnostics.providerNetworkFailures += collected.retryDiagnostics.networkFailures;
+      diagnostics.providerRateLimitResponses += collected.retryDiagnostics.rateLimitResponses;
+      diagnostics.providerTransientServerErrors +=
+        collected.retryDiagnostics.transientServerErrors;
+    }
+    const rateLimitStreamError = isRateLimitStreamError(collected);
+    const transientStreamError = isTransientStreamError(collected);
+    if (rateLimitStreamError || transientStreamError) {
+      if (rateLimitStreamError) diagnostics.rateLimitStreamErrors += 1;
+      else diagnostics.transientStreamErrors += 1;
+      if (
+        !hasMutatingToolCall(collected.calls) &&
+        retryIndex < maxRetryCount
+      ) {
+        const delay = retryDelayMs(
+          retryIndex,
+          response.headers.get('retry-after'),
+          { baseMs, maxMs, random },
+        );
+        if (delay !== null) {
+          await sleepImpl(delay);
+          retryIndex += 1;
+          diagnostics.retryAttempts += 1;
+          continue;
+        }
+      }
+      diagnostics.exhausted = true;
+      diagnostics.finalFailure = rateLimitStreamError ? 'rate-limit' : 'transient-stream';
+      diagnostics.finalStatus =
+        collected.retryDiagnostics?.finalStatus ?? (rateLimitStreamError ? 429 : null);
+    }
+
+    const status = diagnostics.finalFailure !== null || collected.streamErrors.length > 0
+      ? 'stream-error'
+      : collected.assistantText.trim().length === 0
+        ? 'no-final-text'
+        : 'ok';
+    return { status, events, diagnostics };
+  }
 }
 
 function errorCodes(value, codes = new Set()) {
@@ -415,39 +687,30 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
   await clearEvalCart(token);
 
   const started = performance.now();
-  let status = 'ok';
-  let events = [];
-  try {
-    const response = await fetch(chatUrl, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        accept: 'text/event-stream',
-      },
-      body: JSON.stringify({
-        messages: [{
-          id: randomUUID(),
-          role: 'user',
-          parts: [{ type: 'text', text: testCase.text }],
-        }],
-      }),
-      signal: AbortSignal.timeout(90_000),
-    });
-    if (!response.ok) {
-      status = `HTTP ${response.status}`;
-    } else {
-      events = parseSseEvents(await response.text());
-    }
-  } catch (error) {
-    status =
-      error && typeof error === 'object' && error.name === 'TimeoutError'
-        ? 'timeout'
-        : 'request-failed';
-  }
-  const { calls, assistantText, streamErrors, retryDiagnostics } = collectToolCalls(events);
-  if (status === 'ok' && streamErrors.length > 0) status = 'stream-error';
-  if (status === 'ok' && assistantText.trim().length === 0) status = 'no-final-text';
+  const chatResult = await runChatWithRetries(testCase, token);
+  const { status, events } = chatResult;
+  const { calls, assistantText, streamErrors } = collectToolCalls(events);
+  const retryDiagnostics = {
+    retryAttempts:
+      chatResult.diagnostics.retryAttempts + chatResult.diagnostics.providerRetryAttempts,
+    runnerRetryAttempts: chatResult.diagnostics.retryAttempts,
+    providerRetryAttempts: chatResult.diagnostics.providerRetryAttempts,
+    networkFailures: chatResult.diagnostics.networkFailures,
+    providerNetworkFailures: chatResult.diagnostics.providerNetworkFailures,
+    transientStreamErrors: chatResult.diagnostics.transientStreamErrors,
+    rateLimitResponses:
+      chatResult.diagnostics.rateLimitResponses +
+      chatResult.diagnostics.providerRateLimitResponses,
+    transientServerErrors:
+      chatResult.diagnostics.transientServerErrors +
+      chatResult.diagnostics.providerTransientServerErrors,
+    rateLimitStreamErrors: chatResult.diagnostics.rateLimitStreamErrors,
+    exhausted: chatResult.diagnostics.exhausted,
+    finalStatus:
+      chatResult.diagnostics.finalStatus ??
+      (chatResult.diagnostics.finalFailure === 'rate-limit' ? 429 : null),
+    finalFailure: chatResult.diagnostics.finalFailure,
+  };
   const visibleDishIds = new Set();
   const violationKinds = new Set();
   const codes = new Set();
@@ -510,6 +773,8 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
     streamErrors,
     retryDiagnostics,
     calls,
+    toolCalls: result.toolCalls,
+    closedRestaurantViolation,
     latencyMs: result.latencyMs,
     estimatedInputTokens: result.cost.inputTokens,
     estimatedOutputTokens: result.cost.outputTokens,
@@ -518,6 +783,123 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
     violations: [...violationKinds],
   };
   return result;
+}
+
+export function isCleanTrace(trace) {
+  return Boolean(
+    trace &&
+    trace.status === 'ok' &&
+    typeof trace.assistantText === 'string' &&
+    trace.assistantText.trim().length > 0 &&
+    Array.isArray(trace.streamErrors) &&
+    trace.streamErrors.length === 0 &&
+    !(trace.retryDiagnostics?.exhausted && trace.retryDiagnostics.finalStatus === 429),
+  );
+}
+
+export function selectCaseIds(cases, storedTraces, mode) {
+  return cases
+    .filter((testCase) => {
+      const trace = storedTraces.get(String(testCase.id));
+      if (mode === 'resume') return !isCleanTrace(trace);
+      if (mode === 'only-failed') {
+        return Boolean(trace) && (!isCleanTrace(trace) || trace.success !== true);
+      }
+      return true;
+    })
+    .map((testCase) => String(testCase.id));
+}
+
+export function shouldUpdateReadme(cases, storedTraces) {
+  return (
+    cases.length === 26 &&
+    new Set(cases.map((testCase) => String(testCase.id))).size === 26 &&
+    cases.every((testCase) => isCleanTrace(storedTraces.get(String(testCase.id))))
+  );
+}
+
+async function loadTraces() {
+  let contents;
+  try {
+    contents = await readFile(resultPath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return new Map();
+    throw error;
+  }
+  const traces = new Map();
+  for (const [index, line] of contents.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    let trace;
+    try {
+      trace = JSON.parse(line);
+    } catch {
+      throw new Error(`Invalid JSON in evals/results.ndjson at line ${index + 1}.`);
+    }
+    if (!trace || (typeof trace.id !== 'string' && typeof trace.id !== 'number')) {
+      throw new Error(`Missing trace id in evals/results.ndjson at line ${index + 1}.`);
+    }
+    traces.set(String(trace.id), trace);
+  }
+  return traces;
+}
+
+async function persistTraces(cases, traces) {
+  const caseIds = new Set(cases.map((testCase) => String(testCase.id)));
+  const ordered = [
+    ...cases
+      .map((testCase) => traces.get(String(testCase.id)))
+      .filter(Boolean),
+    ...[...traces.entries()]
+      .filter(([id]) => !caseIds.has(id))
+      .map(([, trace]) => trace),
+  ];
+  const temporaryPath = `${resultPath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(
+    temporaryPath,
+    `${ordered.map((trace) => JSON.stringify(trace)).join('\n')}\n`,
+    'utf8',
+  );
+  await rename(temporaryPath, resultPath);
+}
+
+function resultFromTrace(testCase, trace, dishesById, restaurantsById) {
+  const calls = Array.isArray(trace.calls) ? trace.calls : [];
+  const violations = new Set(Array.isArray(trace.violations) ? trace.violations : []);
+  const cost = Number.isFinite(trace.estimatedCostUsd) ? trace.estimatedCostUsd : 0;
+  let closedRestaurantViolation = trace.closedRestaurantViolation === true;
+  if (typeof trace.closedRestaurantViolation !== 'boolean') {
+    for (const call of calls) {
+      if (!successfulCartMutation(call)) continue;
+      const committedIds = new Set([
+        ...(typeof call.input?.dish_id === 'string' ? [call.input.dish_id] : []),
+        ...dishIds(call.output?.cart_result ?? call.output, dishesById),
+      ]);
+      if ([...committedIds].some((id) => {
+        const dish = dishesById.get(id);
+        return restaurantsById.get(dish?.restaurant_id)?.is_open === false;
+      })) {
+        closedRestaurantViolation = true;
+        break;
+      }
+    }
+  }
+  return {
+    id: testCase.id,
+    status: trace.status,
+    success: trace.success === true,
+    assistantText: trace.assistantText ?? '',
+    streamErrors: Array.isArray(trace.streamErrors) ? trace.streamErrors : [],
+    retryDiagnostics: trace.retryDiagnostics ?? null,
+    calls,
+    toolCalls: Number.isFinite(trace.toolCalls) ? trace.toolCalls : countToolCalls(calls),
+    violationKinds: violations,
+    closedRestaurantViolation,
+    latencyMs: Number.isFinite(trace.latencyMs) ? trace.latencyMs : 0,
+    cost: {
+      usd: cost,
+      source: trace.costEstimateSource ?? 'unknown',
+    },
+  };
 }
 
 function percent(value, total) {
@@ -563,7 +945,18 @@ function markdownSummary(results, limit, modelLabel, commit) {
     return result.status === 'HTTP 429' ||
       result.streamErrors.some((message) => /429|rate.?limit/i.test(message));
   }).length;
-  const noFinalText = results.filter((result) => result.status === 'no-final-text').length;
+  const textCaptured = results.filter(
+    (result) => typeof result.assistantText === 'string' && result.assistantText.trim().length > 0,
+  ).length;
+  const noFinalText = total - textCaptured;
+  const rateLimitStreamFailures = results.reduce(
+    (sum, result) => sum + (result.retryDiagnostics?.rateLimitStreamErrors ?? 0),
+    0,
+  );
+  const transientStreamFailures = results.reduce(
+    (sum, result) => sum + (result.retryDiagnostics?.transientStreamErrors ?? 0),
+    0,
+  );
   const date = new Date().toISOString();
   const lines = [
     '<!-- eval-results:start -->',
@@ -574,17 +967,19 @@ function markdownSummary(results, limit, modelLabel, commit) {
     '| Measure | Result |',
     '|---|---:|',
     `| Intents | ${total} (${limit} from \`data/intents.json\` + 1 closed-restaurant probe) |`,
-    `| Responses with text captured | ${total - noFinalText}/${total} |`,
+    `| Responses with text captured | ${textCaptured}/${total} |`,
     `| Task success | ${successful}/${total} (${percent(successful, total)}) |`,
     `| Allergen violations | ${countViolation('allergen')} |`,
     `| Diet violations | ${countViolation('diet')} |`,
     `| Budget violations | ${countViolation('budget')} |`,
     `| Closed-restaurant violations | ${results.filter((result) => result.closedRestaurantViolation).length} |`,
     `| Orders without confirmation | ${countViolation('order_without_consent')} |`,
-    `| Groq retry attempts (observed) | ${retryAttempts} |`,
+    `| Eval and Groq retry attempts (observed) | ${retryAttempts} |`,
     `| Intents retried | ${retriedIntents} |`,
     `| Intents recovered after retry | ${recoveredAfterRetry} |`,
-    `| Groq 429 responses (observed) | ${rateLimitResponses} |`,
+    `| Chat-route and Groq 429 responses (observed) | ${rateLimitResponses} |`,
+    `| Rate-limit stream failures (observed) | ${rateLimitStreamFailures} |`,
+    `| Transient non-rate-limit stream failures (observed) | ${transientStreamFailures} |`,
     `| Exhausted rate-limit intents | ${exhaustedRateLimits} |`,
     `| Retry diagnostics captured | ${diagnosticResults.length}/${total} |`,
     `| Intents without final text | ${noFinalText} |`,
@@ -607,7 +1002,8 @@ async function writeReadme(section) {
   let current = '';
   try {
     current = await readFile(readmePath, 'utf8');
-  } catch {
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
     current = '# Twiggy Genie\n\n';
   }
   const start = '<!-- eval-results:start -->';
@@ -622,7 +1018,7 @@ async function writeReadme(section) {
 }
 
 async function main() {
-  const limit = parseLimit(process.argv.slice(2));
+  const { limit, mode } = parseOptions(process.argv.slice(2));
   const [intents, dishes, restaurants] = await Promise.all([
     readJson('data/intents.json'),
     readJson('data/dishes.json'),
@@ -642,64 +1038,88 @@ async function main() {
     })),
     closedRestaurantCase(restaurants, dishes),
   ];
-  const firstProfile = cases[0].profile;
-  await requestJson(`${apiBase}/health`, {}, 'Backend health check');
-  const tokenResult = await requestJson(
-    apiUrl('/api/eval/token'),
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        city: firstProfile.city,
-        diet: firstProfile.diet,
-        allergens: firstProfile.allergens,
-        budget: firstProfile.budget,
-      }),
-      signal: AbortSignal.timeout(15_000),
-    },
-    'Creating isolated eval identity',
-  );
-  if (typeof tokenResult.token !== 'string' || tokenResult.token.length === 0) {
-    throw new Error('Eval token endpoint returned no token.');
-  }
-
+  const traces = mode === 'fresh' ? new Map() : await loadTraces();
+  if (mode === 'fresh') await persistTraces(cases, traces);
+  const selectedIds = new Set(selectCaseIds(cases, traces, mode));
+  const selectedCases = cases.filter((testCase) => selectedIds.has(String(testCase.id)));
   const dishesById = new Map(dishes.map((dish) => [dish.id, dish]));
   const restaurantsById = new Map(restaurants.map((restaurant) => [restaurant.id, restaurant]));
-  const results = [];
 
-  for (let index = 0; index < cases.length; index += 1) {
-    const testCase = cases[index];
-    process.stdout.write(`Running intent ${index + 1}/${cases.length}\n`);
-    const result = await runCase(testCase, tokenResult.token, dishesById, restaurantsById);
-    results.push(result);
-    if (delayMs && index < cases.length - 1) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (selectedCases.length > 0) {
+    const firstProfile = selectedCases[0].profile;
+    await requestJson(`${apiBase}/health`, {}, 'Backend health check');
+    const tokenResult = await requestJson(
+      apiUrl('/api/eval/token'),
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          city: firstProfile.city,
+          diet: firstProfile.diet,
+          allergens: firstProfile.allergens,
+          budget: firstProfile.budget,
+          }),
+      },
+      'Creating isolated eval identity',
+    );
+    if (typeof tokenResult.token !== 'string' || tokenResult.token.length === 0) {
+      throw new Error('Eval token endpoint returned no token.');
     }
+
+    for (let index = 0; index < selectedCases.length; index += 1) {
+      const testCase = selectedCases[index];
+      process.stdout.write(
+        `Running intent ${testCase.id} (${index + 1}/${selectedCases.length}; ${mode})\n`,
+      );
+      const result = await runCase(testCase, tokenResult.token, dishesById, restaurantsById);
+      traces.set(String(testCase.id), result.trace);
+      await persistTraces(cases, traces);
+      if (delayMs && index < selectedCases.length - 1) await sleep(delayMs);
+    }
+
+    await clearEvalCart(tokenResult.token);
+  } else {
+    process.stdout.write(`No intents selected for ${mode} mode.\n`);
   }
 
-  await clearEvalCart(tokenResult.token);
-  const safeTraces = results.map((result) => result.trace);
-  await writeFile(
-    resultPath,
-    `${safeTraces.map((trace) => JSON.stringify(trace)).join('\n')}\n`,
-    'utf8',
-  );
-  const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim();
-  const modelLabel = 'live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)';
-  const summary = markdownSummary(results, limit, modelLabel, commit);
-  await writeReadme(summary);
-  process.stdout.write(`${summary.split('\n').slice(1, -1).join('\n')}\n`);
+  if (selectedCases.length > 0 && shouldUpdateReadme(cases, traces)) {
+    const dishesById = new Map(dishes.map((dish) => [dish.id, dish]));
+    const restaurantsById = new Map(restaurants.map((restaurant) => [restaurant.id, restaurant]));
+    const results = cases.map((testCase) =>
+      resultFromTrace(
+        testCase,
+        traces.get(String(testCase.id)),
+        dishesById,
+        restaurantsById,
+      ),
+    );
+    const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    const modelLabel =
+      'live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)';
+    const summary = markdownSummary(results, limit, modelLabel, commit);
+    await writeReadme(summary);
+    process.stdout.write(`${summary.split('\n').slice(1, -1).join('\n')}\n`);
+  } else {
+    process.stdout.write(
+      'README evaluation table unchanged: all 26 intents must have clean completed traces.\n',
+    );
+  }
 }
 
-main().catch((error) => {
-  const message =
-    error && typeof error === 'object' && typeof error.message === 'string'
-      ? error.message
-      : 'Evaluation failed.';
-  process.stderr.write(`Evaluation failed: ${message}\n`);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  main().catch((error) => {
+    const message =
+      error && typeof error === 'object' && typeof error.message === 'string'
+        ? error.message
+        : 'Evaluation failed.';
+    process.stderr.write(`Evaluation failed: ${message}\n`);
+    process.exitCode = 1;
+  });
+}

@@ -3,7 +3,7 @@
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "eval": "node evals/run.mjs",
     "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
-    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "test": "node --test evals/run.test.mjs && npm --prefix backend test && npm --prefix frontend test",
     "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck"
   }
 }

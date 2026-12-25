@@ -82,6 +82,8 @@ Run at the repository root:
 | `npm test` | Backend and frontend unit tests |
 | `npm run build` | Backend TypeScript build and Next.js production build |
 | `npm run eval -- --limit 25` | Live chat-agent evaluation; minimum 25 seeded intents |
+| `npm run eval -- --resume` | Resume missing/incomplete intents from `evals/results.ndjson` |
+| `npm run eval -- --only-failed` | Re-run only recorded failed or unclean intents |
 
 Backend-specific scripts include `dev`, `build`, `start`, `test`, `typecheck`, `lint`, `db:schema`, and `seed`. Frontend scripts include `dev`, `build`, `start`, `test`, `typecheck`, and `lint`.
 
@@ -99,14 +101,16 @@ Backend-specific scripts include `dev`, `build`, `start`, `test`, `typecheck`, `
 | `NEXT_PUBLIC_SITE_URL` | Frontend | No | Canonical metadata origin; defaults to the live Vercel URL |
 | `EVAL_API_URL` | Eval | No | Backend origin; defaults to `http://localhost:3000` |
 | `EVAL_CHAT_URL` | Eval | No | Chat URL; defaults to `http://localhost:3001/api/chat` |
-| `EVAL_DELAY_MS` | Eval | No | Delay between cases; defaults to `60000` |
+| `EVAL_DELAY_MS` | Eval | No | Delay between cases; defaults to `1000` ms |
+| `EVAL_MAX_RETRIES` | Eval | No | Retries for transient fetch and rate-limit failures; defaults to `3` |
+| `EVAL_RETRY_BASE_MS`, `EVAL_RETRY_MAX_MS` | Eval | No | Exponential-backoff base and maximum delay; defaults to `1000` / `15000` ms |
 | `EVAL_INPUT_USD_PER_MTOK`, `EVAL_OUTPUT_USD_PER_MTOK` | Eval | No | Cost-estimate rates; defaults to `$0.15` / `$0.60` |
 
 `backend/.env.example`, `frontend/.env.example`, and the root `.env.example` show the workspace defaults.
 
 ## Agent evaluation
 
-Run `npm run eval -- --limit 25` against a live backend and frontend to replace the table below and write sanitized per-intent records to `evals/results.ndjson`. The runner reads retry diagnostics emitted by the chat route and reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage. Missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
+Run `npm run eval -- --limit 25` against a live backend and frontend to record sanitized per-intent traces in `evals/results.ndjson`. The runner checkpoints after each case, retries transient fetch, HTTP, and stream failures with jittered exponential backoff, and inserts a short delay between intents. A stream retry is skipped when a mutating tool call has already begun, to avoid duplicate cart or order-preview actions. Use `--resume` to skip clean completed intents or `--only-failed` to retry recorded task failures and unclean transports. The README table is replaced only when the full 26-case suite has clean completed traces. It reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage; missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
 
 The figures below are the last recorded live run; they are retained as measurements and were not regenerated against the updated retry implementation in this change.
 

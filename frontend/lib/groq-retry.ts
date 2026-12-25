@@ -1,5 +1,6 @@
 export type GroqRetryDiagnostics = {
   retryAttempts: number;
+  networkFailures: number;
   rateLimitResponses: number;
   transientServerErrors: number;
   exhausted: boolean;
@@ -39,6 +40,25 @@ function abortableSleep(milliseconds: number, signal: AbortSignal | null): Promi
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTransientFetchError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') return false;
+  if (error.name === 'TypeError' || error.name === 'FetchError') return true;
+  if (
+    typeof error.code === 'string' &&
+    ['ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ETIMEDOUT', 'ENETUNREACH'].includes(
+      error.code,
+    )
+  ) {
+    return true;
+  }
+  return error.cause !== error && isTransientFetchError(error.cause);
+}
+
 export function createGroqRetryFetch(
   diagnostics: GroqRetryDiagnostics,
   options: RetryOptions = {},
@@ -56,7 +76,32 @@ export function createGroqRetryFetch(
 
     while (true) {
       if (retryCount > 0) diagnostics.retryAttempts += 1;
-      const response = await fetchImpl(request.clone());
+      let response: Response;
+      try {
+        response = await fetchImpl(request.clone());
+      } catch (error) {
+        const transient = isTransientFetchError(error);
+        if (transient) {
+          diagnostics.networkFailures += 1;
+          diagnostics.finalStatus = null;
+        }
+        if (
+          !transient ||
+          retryCount >= maxRetries ||
+          request.signal.aborted
+        ) {
+          diagnostics.exhausted = transient && retryCount >= maxRetries;
+          throw error;
+        }
+        const exponentialDelay = Math.min(
+          maxDelayMs,
+          baseDelayMs * 2 ** retryCount * (0.5 + random()),
+        );
+        await sleep(exponentialDelay, request.signal);
+        retryCount += 1;
+        continue;
+      }
+
       const rateLimited = response.status === 429;
       const transientServerError = response.status >= 500 && response.status <= 599;
       diagnostics.finalStatus = response.status;
@@ -91,6 +136,7 @@ export function createGroqRetryFetch(
 export function createGroqRetryDiagnostics(): GroqRetryDiagnostics {
   return {
     retryAttempts: 0,
+    networkFailures: 0,
     rateLimitResponses: 0,
     transientServerErrors: 0,
     exhausted: false,
