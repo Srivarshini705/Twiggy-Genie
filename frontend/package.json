@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --port 3001",
     "build": "next build",
-    "start": "next start",
+    "lint": "eslint .",
+    "start": "next start --port 3001",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -20,10 +21,12 @@
     "react-markdown": "^10.1.0"
   },
   "devDependencies": {
+    "eslint": "^9.39.1",
+    "eslint-config-next": "^16.5.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "typescript": "^7.1.2",
+    "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }
 }

@@ -9,6 +9,10 @@ import {
   toUIMessageStream,
   type UIMessage,
 } from 'ai';
+import {
+  createGroqRetryDiagnostics,
+  createGroqRetryFetch,
+} from '../../../lib/groq-retry';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import {
@@ -546,10 +550,23 @@ function isRateLimitError(error: unknown): boolean {
     (typeof error.message === 'string' && /rate.?limit|too many requests|429/i.test(error.message));
 }
 
+function isTransientServerError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  const status =
+    typeof error.statusCode === 'number'
+      ? error.statusCode
+      : error.status;
+  return typeof status === 'number' && status >= 500 && status <= 599;
+}
+
 function streamErrorMessage(error: unknown): string {
-  return isRateLimitError(error)
-    ? 'Genie is getting a lot of requests right now. Please try again in a moment.'
-    : 'Genie could not complete that request. Please try again.';
+  if (isRateLimitError(error)) {
+    return 'Genie is temporarily busy. I retried the request, but the assistant is still unavailable. Please try again shortly.';
+  }
+  if (isTransientServerError(error)) {
+    return 'Genie is temporarily unavailable after retrying the assistant. Please try again shortly.';
+  }
+  return 'Genie could not complete that request. Please try again.';
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -868,8 +885,11 @@ export async function POST(request: Request): Promise<Response> {
 
     const latestMessages = body.messages.slice(-recentMessageLimit).map(capHistoryMessage);
     const modelId = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+    const retryDiagnostics = createGroqRetryDiagnostics();
     const result = streamText({
-      model: createGroq()(modelId),
+      model: createGroq({
+        fetch: createGroqRetryFetch(retryDiagnostics),
+      })(modelId),
       system: modelSystem,
       messages: await convertToModelMessages(latestMessages),
       tools: modelTools,
@@ -881,9 +901,28 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     const mcpClient = client;
-    const uiStream = toUIMessageStream({
+    const modelUiStream = toUIMessageStream({
       stream: result.stream,
       onError: streamErrorMessage,
+    });
+    const uiStream = createUIMessageStream({
+      execute: async ({ writer }) => {
+        const reader = modelUiStream.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            writer.write(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        writer.write({
+          type: 'data-groq-retry-diagnostics',
+          data: { ...retryDiagnostics },
+          transient: true,
+        });
+      },
     });
     return createUIMessageStreamResponse({
       stream: closeAfterStream(uiStream, () => closeMcpClient(mcpClient)),

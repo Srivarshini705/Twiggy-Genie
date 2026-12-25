@@ -1,5 +1,4 @@
 import type { PoolClient } from 'pg';
-import { normalizeAllergens } from '../auth/allergens.js';
 import { pool } from '../db/pool.js';
 import { dishAllowedForDiet, hasAllergenConflict, type Diet } from '../guardrails/dish.js';
 import { env } from '../config/env.js';

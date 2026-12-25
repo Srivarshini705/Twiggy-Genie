@@ -32,7 +32,13 @@ h3 { margin: 0; font-size: 1.05rem; }
 .optional { color: #9aa39d; font-weight: 400; }
 .loading-screen { display: grid; min-height: 100vh; place-items: center; color: var(--green); font-weight: 700; }
 
-.auth-page { display: grid; min-height: 100vh; padding: 24px; place-items: center; background: radial-gradient(circle at 15% 15%, #e8f3e7, transparent 34%), var(--cream); }
+.auth-page { display: grid; width: min(1120px, 100%); min-height: 100vh; grid-template-columns: minmax(0, 1fr) minmax(360px, 460px); align-items: center; gap: clamp(32px, 7vw, 90px); margin: 0 auto; padding: 48px 28px; background: radial-gradient(circle at 15% 15%, #e8f3e7, transparent 34%), var(--cream); }
+.landing-preview { max-width: 500px; }
+.landing-preview h1 { font-size: clamp(2.4rem, 5vw, 4rem); }
+.demo-card { margin-top: 30px; padding: 22px; background: #fff; border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 15px 40px #253d2c0c; }
+.demo-message { max-width: 360px; margin: 0 0 14px auto; padding: 12px 14px; color: #fff; background: var(--green); border-radius: 14px 14px 4px 14px; font-size: .86rem; line-height: 1.5; }
+.demo-reply { margin: 0; padding: 12px 14px; background: #f3f5f0; border-radius: 14px 14px 14px 4px; font-size: .86rem; line-height: 1.5; }
+.demo-card ul { display: grid; gap: 8px; margin: 16px 0 0; padding-left: 20px; color: var(--green-dark); font-size: .82rem; }
 .auth-card { width: min(100%, 520px); padding: 38px; background: var(--white); border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 24px 70px #253d2c12; }
 .brand-mark { display: grid; width: 48px; height: 48px; margin-bottom: 20px; place-items: center; color: #fff; background: var(--green); border-radius: 16px 16px 16px 5px; font-weight: 800; }
 .brand-mark.small { width: 34px; height: 34px; margin: 0; border-radius: 11px 11px 11px 4px; font-size: .72rem; }
@@ -41,6 +47,11 @@ h3 { margin: 0; font-size: 1.05rem; }
 .auth-toggle button, .tabs button { padding: 10px 12px; color: #69766d; background: transparent; border: 0; border-radius: 9px; font-weight: 700; }
 .auth-toggle button.selected { color: var(--green-dark); background: #fff; box-shadow: 0 2px 6px #20352c12; }
 .form-stack, .profile-fields { display: grid; gap: 14px; }
+.password-field { display: flex; align-items: center; gap: 6px; }
+.password-field input { flex: 1; }
+.password-field .quiet-button { flex: 0 0 auto; }
+.password-hint { margin: -8px 0 0; color: var(--muted); font-size: .75rem; }
+.form-field { display: grid; min-width: 0; gap: 7px; }
 .primary-button, .secondary-button, .quiet-button { padding: 10px 15px; border: 0; border-radius: 10px; font-weight: 700; transition: background .15s, transform .15s; }
 .primary-button { color: #fff; background: var(--green); }
 .primary-button:hover:not(:disabled) { background: var(--green-dark); transform: translateY(-1px); }
@@ -83,7 +94,7 @@ h3 { margin: 0; font-size: 1.05rem; }
 .rating { color: #8d6a25; font-size: .8rem; font-weight: 700; }
 .menu-section { margin-top: 24px; padding-top: 22px; border-top: 1px solid var(--line); }
 .menu-filters { display: flex; align-items: end; gap: 9px; margin: 13px 0; }
-.menu-filters label { max-width: 140px; }
+.menu-filters .form-field { max-width: 140px; }
 .dish-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f0f1ed; }
 .diet-marker { width: 13px; height: 13px; flex: 0 0 13px; border: 2px solid #47865a; border-radius: 3px; }
 .diet-marker.egg { border-color: #c3913b; }
@@ -160,9 +171,19 @@ h3 { margin: 0; font-size: 1.05rem; }
 .profile-panel { max-width: 760px; }
 .profile-form { display: grid; gap: 18px; margin-top: 20px; }
 .profile-form .profile-fields { grid-template-columns: 1fr 1fr; }
-.profile-form .profile-fields > label:last-child { grid-column: 1 / -1; }
+.profile-field { display: grid; min-width: 0; gap: 7px; }
+.profile-fields .two-fields { grid-column: 1 / -1; }
+.allergen-field { display: grid; grid-column: 1 / -1; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.allergen-field legend { padding: 0 5px; color: #53645a; font-size: .82rem; font-weight: 700; }
+.allergen-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.allergen-chip { padding: 7px 11px; color: #53645a; background: #f5f7f3; border: 1px solid var(--line); border-radius: 99px; font-size: .78rem; font-weight: 600; }
+.allergen-chip.selected { color: var(--green-dark); background: var(--mint); border-color: #a9cbb1; }
 .profile-form > .primary-button { justify-self: start; min-width: 160px; }
 .two-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two-fields > * { min-width: 0; }
+.search-form .grow { flex: 1; }
+.search-form .form-field:not(.grow) { width: 150px; }
+.checkout-box .form-field { min-width: 180px; }
 
 @media (max-width: 1120px) {
   .discover-grid { grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); }
@@ -175,6 +196,9 @@ h3 { margin: 0; font-size: 1.05rem; }
   .assistant-panel { min-height: 440px; }
 }
 @media (max-width: 600px) {
+  .auth-page { width: 100%; grid-template-columns: 1fr; gap: 26px; padding: 26px 16px; }
+  .landing-preview { margin: 0 auto; }
+  .landing-preview .brand-mark { margin-bottom: 12px; }
   .auth-card { padding: 26px 20px; }
   .app-shell { padding: 0 14px 24px; }
   .account-actions > span { display: none; }
@@ -185,6 +209,7 @@ h3 { margin: 0; font-size: 1.05rem; }
   .panel { padding: 18px 15px; }
   .search-form { display: grid; grid-template-columns: 1fr 1fr; }
   .search-form .grow { grid-column: 1 / -1; }
+  .search-form .form-field:not(.grow) { width: auto; }
   .search-form .primary-button { grid-column: 1 / -1; }
   .restaurant-card { gap: 8px; }
   .cart-row { grid-template-columns: minmax(110px, 1fr) 65px auto; }
@@ -192,7 +217,7 @@ h3 { margin: 0; font-size: 1.05rem; }
   .cart-row .secondary-button { grid-column: 2; }
   .cart-row .quiet-button { grid-column: 3; }
   .profile-form .profile-fields { grid-template-columns: 1fr; }
-  .profile-form .profile-fields > label:last-child { grid-column: auto; }
+  .profile-form .profile-fields .two-fields, .profile-form .profile-fields .allergen-field { grid-column: auto; }
   .checkout-box { grid-template-columns: 1fr; }
   .checkout-box .total-line { grid-column: auto; grid-row: auto; }
   .checkout-box > button { grid-column: auto; }

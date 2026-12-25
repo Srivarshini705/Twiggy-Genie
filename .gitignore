@@ -6,3 +6,8 @@ dist
 .next
 *.tsbuildinfo
 coverage
+next-env.d.ts
+out
+build
+.turbo
+.vercel

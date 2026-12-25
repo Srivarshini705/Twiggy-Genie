@@ -27,10 +27,31 @@ describe('GET /health', () => {
   });
 
   it('returns an error status when the database query fails', async () => {
-    query.mockRejectedValueOnce(new Error('database unavailable'));
+    const error = new Error('database unavailable');
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    query.mockRejectedValueOnce(error);
 
     const response = await request(app).get('/health');
 
-    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ ok: false, error: 'Database health check failed' });
+    expect(errorLog).toHaveBeenCalledWith('[health] database check failed', error);
+    errorLog.mockRestore();
+  });
+
+  it('returns a clean JSON 404 for unknown routes', async () => {
+    const response = await request(app).get('/missing');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ error: 'Not found' });
+  });
+
+  it('rejects request bodies larger than the configured limit', async () => {
+    const response = await request(app)
+      .post('/health')
+      .send({ payload: 'x'.repeat(1_048_576) });
+
+    expect(response.status).toBe(413);
+    expect(response.body).toEqual({ error: 'Request body is too large' });
   });
 });

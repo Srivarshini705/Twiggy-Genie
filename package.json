@@ -1,10 +1,9 @@
 {
   "scripts": {
-    "eval": "node evals/run.mjs"
-  },
-  "devDependencies": {
-    "@types/supertest": "^7.2.1",
-    "supertest": "^7.3.2",
-    "vitest": "^5.1.2"
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "eval": "node evals/run.mjs",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck"
   }
 }

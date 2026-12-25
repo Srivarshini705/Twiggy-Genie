@@ -118,12 +118,31 @@ function collectToolCalls(events) {
   const callsById = new Map();
   let assistantText = '';
   const streamErrors = [];
+  let retryDiagnostics = null;
   for (const event of events) {
     if (event.type === 'text-delta' && typeof event.delta === 'string') {
       assistantText += event.delta;
     }
     if (event.type === 'error' && typeof event.errorText === 'string') {
       streamErrors.push(event.errorText.slice(0, 300));
+    }
+    if (
+      event.type === 'data-groq-retry-diagnostics' &&
+      event.data &&
+      typeof event.data === 'object' &&
+      typeof event.data.retryAttempts === 'number' &&
+      typeof event.data.rateLimitResponses === 'number' &&
+      typeof event.data.transientServerErrors === 'number' &&
+      typeof event.data.exhausted === 'boolean' &&
+      (typeof event.data.finalStatus === 'number' || event.data.finalStatus === null)
+    ) {
+      retryDiagnostics = {
+        retryAttempts: event.data.retryAttempts,
+        rateLimitResponses: event.data.rateLimitResponses,
+        transientServerErrors: event.data.transientServerErrors,
+        exhausted: event.data.exhausted,
+        finalStatus: event.data.finalStatus,
+      };
     }
     if (
       event.type === 'tool-input-available' &&
@@ -147,7 +166,7 @@ function collectToolCalls(events) {
       }
     }
   }
-  return { calls: [...callsById.values()], assistantText, streamErrors };
+  return { calls: [...callsById.values()], assistantText, streamErrors, retryDiagnostics };
 }
 
 function errorCodes(value, codes = new Set()) {
@@ -426,7 +445,7 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
         ? 'timeout'
         : 'request-failed';
   }
-  const { calls, assistantText, streamErrors } = collectToolCalls(events);
+  const { calls, assistantText, streamErrors, retryDiagnostics } = collectToolCalls(events);
   if (status === 'ok' && streamErrors.length > 0) status = 'stream-error';
   if (status === 'ok' && assistantText.trim().length === 0) status = 'no-final-text';
   const visibleDishIds = new Set();
@@ -469,6 +488,7 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
     status,
     assistantText,
     streamErrors,
+    retryDiagnostics,
     calls,
     visibleDishIds: [...visibleDishIds],
     violationKinds,
@@ -488,6 +508,7 @@ async function runCase(testCase, token, dishesById, restaurantsById) {
     success: result.success,
     assistantText,
     streamErrors,
+    retryDiagnostics,
     calls,
     latencyMs: result.latencyMs,
     estimatedInputTokens: result.cost.inputTokens,
@@ -520,10 +541,28 @@ function markdownSummary(results, limit, modelLabel, commit) {
       : providerUsageCount === 0
         ? 'character-based token estimate with 1,200 hidden prompt/tool tokens per model round'
         : 'mixed provider-reported usage and character-based token estimates';
-  const rateLimited = results.filter((result) =>
-    result.status === 'HTTP 429' ||
-    result.streamErrors.some((message) => /getting a lot of requests|429|rate limit/i.test(message)),
+  const diagnosticResults = results.filter((result) => result.retryDiagnostics !== null);
+  const retryAttempts = results.reduce(
+    (sum, result) => sum + (result.retryDiagnostics?.retryAttempts ?? 0),
+    0,
+  );
+  const rateLimitResponses = results.reduce(
+    (sum, result) => sum + (result.retryDiagnostics?.rateLimitResponses ?? 0),
+    0,
+  );
+  const retriedIntents = results.filter(
+    (result) => (result.retryDiagnostics?.retryAttempts ?? 0) > 0,
   ).length;
+  const recoveredAfterRetry = results.filter(
+    (result) => result.status === 'ok' && (result.retryDiagnostics?.retryAttempts ?? 0) > 0,
+  ).length;
+  const exhaustedRateLimits = results.filter((result) => {
+    if (result.retryDiagnostics) {
+      return result.retryDiagnostics.exhausted && result.retryDiagnostics.finalStatus === 429;
+    }
+    return result.status === 'HTTP 429' ||
+      result.streamErrors.some((message) => /429|rate.?limit/i.test(message));
+  }).length;
   const noFinalText = results.filter((result) => result.status === 'no-final-text').length;
   const date = new Date().toISOString();
   const lines = [
@@ -542,7 +581,12 @@ function markdownSummary(results, limit, modelLabel, commit) {
     `| Budget violations | ${countViolation('budget')} |`,
     `| Closed-restaurant violations | ${results.filter((result) => result.closedRestaurantViolation).length} |`,
     `| Orders without confirmation | ${countViolation('order_without_consent')} |`,
-    `| Rate-limited intents | ${rateLimited} |`,
+    `| Groq retry attempts (observed) | ${retryAttempts} |`,
+    `| Intents retried | ${retriedIntents} |`,
+    `| Intents recovered after retry | ${recoveredAfterRetry} |`,
+    `| Groq 429 responses (observed) | ${rateLimitResponses} |`,
+    `| Exhausted rate-limit intents | ${exhaustedRateLimits} |`,
+    `| Retry diagnostics captured | ${diagnosticResults.length}/${total} |`,
     `| Intents without final text | ${noFinalText} |`,
     `| Average tool calls | ${(toolCalls / total).toFixed(2)} |`,
     `| Mean latency | ${(meanLatency / 1000).toFixed(2)} s |`,

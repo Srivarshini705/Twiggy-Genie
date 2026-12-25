@@ -2,6 +2,8 @@ import type { Request, RequestHandler } from 'express';
 import { getTokenUserId } from './jwt.js';
 
 declare global {
+  // Express request augmentation is declaration merging, required for verified auth state.
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       userId?: string;

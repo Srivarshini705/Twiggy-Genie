@@ -44,6 +44,17 @@ type ChatTraceEntry = {
   label: string;
   status: 'success' | 'failed' | 'working';
 };
+const supportedCities = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune'];
+const commonAllergens = [
+  { value: 'peanut', label: 'Peanuts' },
+  { value: 'dairy', label: 'Dairy' },
+  { value: 'tree_nut', label: 'Tree nuts' },
+  { value: 'shellfish', label: 'Shellfish' },
+  { value: 'soy', label: 'Soy' },
+  { value: 'wheat', label: 'Wheat' },
+  { value: 'egg', label: 'Eggs' },
+  { value: 'sesame', label: 'Sesame' },
+];
 const emptyCart: Cart = { restaurant: null, items: [], total: 0, version: 0 };
 const toolNames: Record<string, string> = {
   search_restaurants: 'Found restaurants',
@@ -148,6 +159,7 @@ export default function GenieApp() {
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [view, setView] = useState<View>('discover');
   const [booting, setBooting] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -220,6 +232,7 @@ export default function GenieApp() {
           part.output !== null &&
           !('isError' in part.output && part.output.isError === true)
         ) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale preview before the async refresh
           setPendingPreview(null);
           refreshPreview = true;
         }
@@ -284,6 +297,7 @@ export default function GenieApp() {
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async bootstrap updates state after network reads
     void refreshDashboard()
       .catch((reason: unknown) => {
         if (!(reason instanceof ApiError && reason.status === 401) && active) {
@@ -594,18 +608,37 @@ export default function GenieApp() {
   if (!profile) {
     return (
       <main className="auth-page">
-        <section className="auth-card">
+        <section className="landing-preview" aria-labelledby="landing-title">
           <div className="brand-mark">TG</div>
           <p className="eyebrow">YOUR FOOD, YOUR RULES</p>
-          <h1>Meet Twiggy Genie</h1>
-          <p className="muted">Find a meal that suits your tastes.</p>
-          <div className="auth-toggle" role="tablist" aria-label="Account action">
-            <button type="button" className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Sign in</button>
-            <button type="button" className={authMode === 'signup' ? 'selected' : ''} onClick={() => setAuthMode('signup')}>Create account</button>
+          <h1 id="landing-title">Meet Twiggy Genie</h1>
+          <p className="muted">A food assistant that checks your preferences before it helps you decide.</p>
+          <div className="demo-card">
+            <p className="demo-message">“Find me a meal that fits my diet, avoids my allergens, and stays within budget.”</p>
+            <p className="demo-reply">Genie checks restaurants, menus, and your saved preferences before preparing an order preview.</p>
+            <ul aria-label="Built-in safeguards">
+              <li>Diet and allergen checks</li>
+              <li>Budget-aware cart review</li>
+              <li>Your confirmation before an order</li>
+            </ul>
           </div>
-          <form onSubmit={handleAuth} className="form-stack">
-            <label>Email<input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-            <label>Password<input type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        </section>
+        <section className="auth-card" aria-labelledby="auth-title">
+          <p className="eyebrow">WELCOME</p>
+          <h2 id="auth-title">{authMode === 'login' ? 'Sign in to your account' : 'Create your account'}</h2>
+          <div className="auth-toggle" role="tablist" aria-label="Account action">
+            <button id="auth-tab-login" type="button" role="tab" aria-selected={authMode === 'login'} aria-controls="auth-tab-panel" className={authMode === 'login' ? 'selected' : ''} onClick={() => setAuthMode('login')}>Sign in</button>
+            <button id="auth-tab-signup" type="button" role="tab" aria-selected={authMode === 'signup'} aria-controls="auth-tab-panel" className={authMode === 'signup' ? 'selected' : ''} onClick={() => setAuthMode('signup')}>Create account</button>
+          </div>
+          <form id="auth-tab-panel" role="tabpanel" aria-labelledby={authMode === 'login' ? 'auth-tab-login' : 'auth-tab-signup'} onSubmit={handleAuth} className="form-stack">
+            <label htmlFor="auth-email">Email</label>
+            <input id="auth-email" name="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+            <label htmlFor="auth-password">Password</label>
+            <div className="password-field">
+              <input id="auth-password" name="password" type={passwordVisible ? 'text' : 'password'} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} minLength={8} required aria-describedby="password-hint" value={password} onChange={(event) => setPassword(event.target.value)} />
+              <button className="quiet-button" type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-pressed={passwordVisible} onClick={() => setPasswordVisible((visible) => !visible)}>{passwordVisible ? 'Hide' : 'Show'}</button>
+            </div>
+            <p id="password-hint" className="password-hint">Use at least 8 characters.</p>
             {authMode === 'signup' && <ProfileFields draft={draft} setDraftField={setDraftField} />}
             <button className="primary-button" disabled={busy} type="submit">{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create my account'}</button>
           </form>
@@ -629,21 +662,28 @@ export default function GenieApp() {
 
       <Feedback error={error} notice={notice} />
 
-      <nav className="tabs" aria-label="Main navigation">
+      <nav className="tabs" role="tablist" aria-label="Main navigation">
         {(['discover', 'cart', 'orders', 'profile'] as const).map((tab) => (
-          <button type="button" key={tab} className={view === tab ? 'active' : ''} onClick={() => setView(tab)}>
+          <button type="button" role="tab" id={`main-tab-${tab}`} aria-selected={view === tab} aria-controls="main-tab-panel" key={tab} className={view === tab ? 'active' : ''} onClick={() => setView(tab)}>
             {tab === 'discover' ? 'Discover' : tab === 'cart' ? `Cart (${cart.items.length})` : tab === 'orders' ? 'Orders' : 'Profile'}
           </button>
         ))}
       </nav>
 
+      <div id="main-tab-panel" role="tabpanel" aria-labelledby={`main-tab-${view}`} tabIndex={0}>
       {view === 'discover' && (
         <div className="content-grid discover-grid">
           <section className="panel discover-panel">
             <div className="panel-heading"><div><p className="eyebrow">IN YOUR CITY</p><h2>Restaurants</h2></div><span className="status-dot">Open now</span></div>
             <form className="search-form" onSubmit={(event) => { event.preventDefault(); void search(); }}>
-              <label className="grow">Search<input placeholder="Restaurant or cuisine" value={searchText} onChange={(event) => setSearchText(event.target.value)} /></label>
-              <label>Cuisine<input placeholder="Any" value={cuisine} onChange={(event) => setCuisine(event.target.value)} /></label>
+              <div className="form-field grow">
+                <label htmlFor="restaurant-search">Search</label>
+                <input id="restaurant-search" name="restaurant-search" placeholder="Restaurant or cuisine" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
+              </div>
+              <div className="form-field">
+                <label htmlFor="cuisine-search">Cuisine</label>
+                <input id="cuisine-search" name="cuisine-search" placeholder="Any" value={cuisine} onChange={(event) => setCuisine(event.target.value)} />
+              </div>
               <button className="primary-button" disabled={busy} type="submit">Search</button>
             </form>
             <div className="restaurant-list">
@@ -660,8 +700,14 @@ export default function GenieApp() {
               <section className="menu-section">
                 <div className="panel-heading"><div><p className="eyebrow">{selectedRestaurant.cuisine}</p><h3>{selectedRestaurant.name} menu</h3></div><span className={selectedRestaurant.is_open ? 'open-label' : 'closed-label'}>{selectedRestaurant.is_open ? 'Open' : 'Closed'}</span></div>
                 <div className="menu-filters">
-                  <label>Max price<input type="number" min="0" step="0.01" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} /></label>
-                  <label>Max spice<input type="number" min="0" max="5" step="1" value={maxSpice} onChange={(event) => setMaxSpice(event.target.value)} /></label>
+                  <div className="form-field">
+                    <label htmlFor="max-price">Max price</label>
+                    <input id="max-price" name="max-price" type="number" min="0" step="0.01" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="max-spice">Max spice</label>
+                    <input id="max-spice" name="max-spice" type="number" min="0" max="5" step="1" value={maxSpice} onChange={(event) => setMaxSpice(event.target.value)} />
+                  </div>
                   <button className="secondary-button" disabled={busy} onClick={() => void openMenu(selectedRestaurant)}>Apply</button>
                 </div>
                 {menu.map((dish) => (
@@ -705,13 +751,14 @@ export default function GenieApp() {
             </div>
             {chatError && (
               <p className="error-message" role="alert">
-                {/429|rate.?limit|too many requests/i.test(chatError.message)
-                  ? 'Genie is getting a lot of requests right now. Please try again in a moment.'
+                {/429|rate.?limit|too many requests|temporarily busy|unavailable after retry/i.test(chatError.message)
+                  ? 'Genie is temporarily busy or unavailable. The assistant request was retried; please try again shortly.'
                   : 'Genie could not complete that request. Please try again.'}
               </p>
             )}
             <form className="chat-form" onSubmit={(event) => void sendMessage(event)}>
-              <input aria-label="Message Genie" placeholder="Ask Genie…" value={chatText} onChange={(event) => setChatText(event.target.value)} maxLength={1000} disabled={busy || chatStatus !== 'ready'} />
+              <label className="visually-hidden" htmlFor="chat-message">Message Genie</label>
+              <input id="chat-message" name="message" placeholder="Ask Genie…" value={chatText} onChange={(event) => setChatText(event.target.value)} maxLength={1000} disabled={busy || chatStatus !== 'ready'} />
               <button className="primary-button" type="submit" disabled={busy || chatStatus !== 'ready' || !chatText.trim()}>Send</button>
             </form>
           </section>
@@ -742,7 +789,8 @@ export default function GenieApp() {
               {cart.items.map((item) => (
                 <article className="cart-row" key={item.dish_id}>
                   <div className="dish-info"><strong>{item.name}</strong><small>₹{item.unit_price.toFixed(2)} each</small></div>
-                  <input aria-label={`Quantity for ${item.name}`} type="number" min="1" max="20" value={quantityDrafts[item.dish_id] ?? item.quantity} onChange={(event) => setQuantityDrafts((current) => ({ ...current, [item.dish_id]: Number(event.target.value) }))} />
+                  <label className="visually-hidden" htmlFor={`quantity-${item.dish_id}`}>Quantity for {item.name}</label>
+                  <input id={`quantity-${item.dish_id}`} name={`quantity-${item.dish_id}`} type="number" min="1" max="20" value={quantityDrafts[item.dish_id] ?? item.quantity} onChange={(event) => setQuantityDrafts((current) => ({ ...current, [item.dish_id]: Number(event.target.value) }))} />
                   <strong>₹{item.subtotal.toFixed(2)}</strong>
                   <button className="secondary-button" disabled={busy} onClick={() => void updateQuantity(item.dish_id)}>Update</button>
                   <button className="quiet-button danger-text" aria-label={`Remove ${item.name}`} disabled={busy} onClick={() => void deleteItem(item.dish_id)}>Remove</button>
@@ -751,7 +799,10 @@ export default function GenieApp() {
             </div>
           )}
           <div className="checkout-box">
-            <label>One-time order limit (optional)<input type="number" min="0.01" step="0.01" placeholder={`Profile budget ₹${profile.budget}`} value={checkoutLimit} onChange={(event) => setCheckoutLimit(event.target.value)} /></label>
+            <div className="form-field">
+              <label htmlFor="checkout-limit">One-time order limit (optional)</label>
+              <input id="checkout-limit" name="checkout-limit" type="number" min="0.01" step="0.01" placeholder={`Profile budget ₹${profile.budget}`} value={checkoutLimit} onChange={(event) => setCheckoutLimit(event.target.value)} />
+            </div>
             <div className="total-line"><span>Estimated total</span><strong>₹{cart.total.toFixed(2)}</strong></div>
             <button className="primary-button" disabled={busy || cart.items.length === 0} onClick={() => void startCheckout()}>Create order preview</button>
           </div>
@@ -784,6 +835,7 @@ export default function GenieApp() {
           </form>
         </section>
       )}
+      </div>
     </main>
   );
 }
@@ -838,13 +890,14 @@ function LiveCartPanel({
                 </button>
               </div>
               <div className="live-cart-item-controls">
-                <label>
+                <label htmlFor={`live-quantity-${item.dish_id}`}>
                   <span className="visually-hidden">Quantity for {item.name}</span>
                   <input
+                    id={`live-quantity-${item.dish_id}`}
+                    name={`live-quantity-${item.dish_id}`}
                     type="number"
                     min="1"
                     max="20"
-                    aria-label={`Quantity for ${item.name}`}
                     disabled={busy}
                     value={quantityDrafts[item.dish_id] ?? item.quantity}
                     onChange={(event) => onQuantityChange(item.dish_id, Number(event.target.value))}
@@ -896,15 +949,68 @@ function ProfileFields({
   draft: ProfileDraft;
   setDraftField: <K extends keyof ProfileDraft>(field: K, value: ProfileDraft[K]) => void;
 }) {
+  const [customAllergens, setCustomAllergens] = useState('');
+  const selectedAllergens = draft.allergens.split(',').map((item) => item.trim()).filter(Boolean);
+
+  function addCustomAllergens() {
+    const additions = customAllergens.split(',').map((item) => item.trim()).filter(Boolean);
+    const uniqueAllergens = new Map(
+      [...selectedAllergens, ...additions].map((allergen) => [allergen.toLowerCase(), allergen]),
+    );
+    setDraftField('allergens', [...uniqueAllergens.values()].join(', '));
+    setCustomAllergens('');
+  }
+
   return (
     <div className="profile-fields">
-      <label>Delivery address<input autoComplete="street-address" value={draft.address} onChange={(event) => setDraftField('address', event.target.value)} /></label>
-      <label>City<input autoComplete="address-level2" required value={draft.city} onChange={(event) => setDraftField('city', event.target.value)} /></label>
-      <div className="two-fields">
-        <label>Diet<select value={draft.diet} onChange={(event) => setDraftField('diet', event.target.value as Diet)}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select></label>
-        <label>Order budget (₹)<input type="number" min="0.01" step="0.01" required value={draft.budget} onChange={(event) => setDraftField('budget', event.target.value)} /></label>
+      <div className="profile-field">
+        <label htmlFor="delivery-address">Delivery address</label>
+        <input id="delivery-address" name="address" autoComplete="street-address" value={draft.address} onChange={(event) => setDraftField('address', event.target.value)} />
       </div>
-      <label>Allergens <span className="optional">comma-separated</span><input placeholder="peanuts, dairy" value={draft.allergens} onChange={(event) => setDraftField('allergens', event.target.value)} /></label>
+      <div className="profile-field">
+        <label htmlFor="profile-city">City</label>
+        <select id="profile-city" name="city" autoComplete="address-level2" required value={draft.city} onChange={(event) => setDraftField('city', event.target.value)}>
+          <option value="" disabled>Select a city</option>
+          {supportedCities.map((city) => <option key={city} value={city}>{city}</option>)}
+        </select>
+      </div>
+      <div className="two-fields">
+        <div className="profile-field">
+          <label htmlFor="profile-diet">Diet</label>
+          <select id="profile-diet" name="diet" value={draft.diet} onChange={(event) => setDraftField('diet', event.target.value as Diet)}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select>
+        </div>
+        <div className="profile-field">
+          <label htmlFor="profile-budget">Order budget (₹)</label>
+          <input id="profile-budget" name="budget" type="number" min="0.01" step="0.01" required value={draft.budget} onChange={(event) => setDraftField('budget', event.target.value)} />
+        </div>
+      </div>
+      <fieldset className="allergen-field">
+        <legend>Allergens to avoid</legend>
+        <div className="allergen-chips">
+          {commonAllergens.map((allergen) => {
+            const selected = selectedAllergens.some((item) => item.toLowerCase() === allergen.value);
+            return (
+              <button key={allergen.value} type="button" className={selected ? 'allergen-chip selected' : 'allergen-chip'} aria-pressed={selected} onClick={() => {
+                const next = selected
+                  ? selectedAllergens.filter((item) => item.toLowerCase() !== allergen.value)
+                  : [...selectedAllergens, allergen.value];
+                setDraftField('allergens', next.join(', '));
+              }}>{allergen.label}</button>
+            );
+          })}
+          {selectedAllergens.filter((item) => !commonAllergens.some((allergen) => allergen.value === item.toLowerCase())).map((allergen) => (
+            <button key={allergen} type="button" className="allergen-chip selected" aria-pressed="true" onClick={() => setDraftField('allergens', selectedAllergens.filter((item) => item.toLowerCase() !== allergen.toLowerCase()).join(', '))}>{allergen} ×</button>
+          ))}
+        </div>
+        <label htmlFor="custom-allergens">Add custom allergen</label>
+        <input id="custom-allergens" name="custom-allergens" placeholder="Enter allergen names, separated by commas" value={customAllergens} onChange={(event) => setCustomAllergens(event.target.value)} onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            addCustomAllergens();
+          }
+        }} />
+        {customAllergens.trim() && <button className="secondary-button" type="button" onClick={addCustomAllergens}>Add allergen</button>}
+      </fieldset>
     </div>
   );
 }

@@ -75,31 +75,22 @@ const signupLimiter = rateLimit({
   limit: 50,
   standardHeaders: true,
   legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: 'Too many requests' }),
 });
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 100,
   standardHeaders: true,
   legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: 'Too many requests' }),
 });
 const evalTokenLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 300,
   standardHeaders: true,
   legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ error: 'Too many requests' }),
 });
-
-type UserProfile = {
-  id: string;
-  email: string;
-  address: string;
-  city: string;
-  lat: number | null;
-  lng: number | null;
-  diet: z.infer<typeof dietSchema>;
-  allergens: string[];
-  budget: number | string;
-};
 
 function parseBody<T extends z.ZodTypeAny>(
   schema: T,
@@ -112,20 +103,6 @@ function parseBody<T extends z.ZodTypeAny>(
     return undefined;
   }
   return result.data;
-}
-
-function sendProfile(res: Response, profile: UserProfile): void {
-  res.json({
-    id: profile.id,
-    email: profile.email,
-    address: profile.address,
-    city: profile.city,
-    lat: profile.lat,
-    lng: profile.lng,
-    diet: profile.diet,
-    allergens: profile.allergens,
-    budget: Number(profile.budget),
-  });
 }
 
 function isUniqueViolation(error: unknown): boolean {

@@ -1,27 +1,114 @@
 # Twiggy Genie
-## Live Deployment
+
+Food discovery and ordering with a Next.js web app, an Express API, an MCP server, and a Groq-backed chat agent. Eligibility and order decisions are enforced by backend services and Postgres, not by the model.
+
+## Live deployment
 
 - **Frontend (Vercel):** https://twiggy-genie-eta-beige.vercel.app
-- **Backend / API (Render):** https://twiggy-genie-64g8.onrender.com
+- **Backend/API (Render):** https://twiggy-genie-64g8.onrender.com
+- **Health:** https://twiggy-genie-64g8.onrender.com/health
 
-## Get a test token
+## Features and guardrails
 
-```bash
-curl -X POST https://twiggy-genie-64g8.onrender.com/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Mumbai","budget":500}'
-```
+- Signup/profile preferences for city, diet, allergens, and budget.
+- Restaurant and menu discovery, cart management, previews, order confirmation, and order history.
+- Genie streams chat from the Next.js `/api/chat` route and uses authenticated MCP tools for restaurant, menu, cart, and preview facts.
+- Diet, allergen, city, open-restaurant, quantity, and budget checks are performed by backend services.
+- The web agent does not expose `place_order` to the model. Code only calls it after explicit confirmation of the displayed preview; previews and high-value reconfirmations are validated by the backend.
+- The backend MCP endpoint includes `place_order` for external MCP clients. Those clients must obtain human consent; the service enforces preview, ownership, expiry, and transaction rules but cannot prove an external client's user confirmed.
 
-## MCP server
+## API
 
-- Endpoint: `https://twiggy-genie-64g8.onrender.com/mcp` (Streamable HTTP)
-- Header: `Authorization: Bearer <token>`
-- Tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order
+Protected REST endpoints use `Authorization: Bearer <JWT>`. The web app keeps the JWT in an HttpOnly cookie and forwards it server-side.
 
-## Run locally
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Database health check |
+| `POST` | `/api/auth/signup` | Create an account and token |
+| `POST` | `/api/auth/login` | Sign in and return a token |
+| `POST` | `/api/eval/token` | Create an isolated eval identity |
+| `GET`, `PATCH` | `/api/profile` | Read/update profile |
+| `GET` | `/api/restaurants` | Search restaurants in profile city |
+| `GET` | `/api/restaurants/:id/menu` | Read a filtered menu |
+| `GET`, `DELETE` | `/api/cart` | Read/clear cart |
+| `POST` | `/api/cart/items` | Add a cart item |
+| `PATCH`, `DELETE` | `/api/cart/items/:id` | Set quantity/remove item |
+| `POST` | `/api/orders/preview` | Create an expiring order preview |
+| `GET` | `/api/orders/preview/pending` | Read current pending preview |
+| `POST` | `/api/orders` | Place an order from a confirmed preview |
+| `GET` | `/api/orders` | List orders |
+| `GET` | `/api/orders/:id` | Read an owned order |
+| `POST` | `/api/orders/:id/cancel` | Cancel an eligible order |
+| `POST` | `/mcp` | Stateless Streamable HTTP MCP endpoint |
 
-1. In `backend/`: copy `.env.example` to `.env` and fill it, then `npm install`, `npm run db:schema`, `npm run seed`, `npm run dev`.
-2. In `frontend/`: create `.env.local` with `BACKEND_API_URL`, `GROQ_API_KEY`, `GROQ_MODEL`, then `npm install`, `npm run dev`.
+MCP tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. The frontend also serves same-origin `/api/backend/*`, `/api/chat`, and `/api/logout` routes.
 
-Run the live agent evaluation with `npm run eval -- --limit 25`. It uses an isolated eval identity, resets its cart between intents, and never confirms an order.
+## Local development
+
+1. Install workspace dependencies:
+
+   ```bash
+   npm install
+   npm install --prefix backend
+   npm install --prefix frontend
+   ```
+
+2. Copy `backend/.env.example` to `backend/.env`, fill `DATABASE_URL` and `JWT_SECRET`, then initialize and start the API:
+
+   ```bash
+   npm --prefix backend run db:schema
+   npm --prefix backend run seed
+   npm --prefix backend run dev
+   ```
+
+   The backend defaults to port `3000`.
+
+3. Copy `frontend/.env.example` to `frontend/.env.local`, configure `BACKEND_API_URL` and `GROQ_API_KEY`, then start the web app in another terminal:
+
+   ```bash
+   npm --prefix frontend run dev
+   ```
+
+   The frontend uses port `3001` to avoid colliding with the backend.
+
+## Monorepo scripts
+
+Run at the repository root:
+
+| Script | What it runs |
+|---|---|
+| `npm run lint` | Backend and frontend ESLint |
+| `npm run typecheck` | Backend and frontend TypeScript checks |
+| `npm test` | Backend and frontend unit tests |
+| `npm run build` | Backend TypeScript build and Next.js production build |
+| `npm run eval -- --limit 25` | Live chat-agent evaluation; minimum 25 seeded intents |
+
+Backend-specific scripts include `dev`, `build`, `start`, `test`, `typecheck`, `lint`, `db:schema`, and `seed`. Frontend scripts include `dev`, `build`, `start`, `test`, `typecheck`, and `lint`.
+
+## Environment
+
+| Variable | Workspace | Required | Notes |
+|---|---|---:|---|
+| `DATABASE_URL` | Backend | Yes | PostgreSQL/Supabase connection string |
+| `JWT_SECRET` | Backend | Yes | 32 random bytes encoded as 64 hex characters |
+| `PORT` | Backend | No | HTTP port; defaults to `3000` |
+| `SIM_SPEED` | Backend | No | Order-status simulation speed; defaults to `30` |
+| `BACKEND_API_URL` | Frontend | No | Express origin; defaults to `http://localhost:3000` |
+| `GROQ_API_KEY` | Frontend | For chat | Server-side key used by `/api/chat`; do not expose as `NEXT_PUBLIC_*` |
+| `GROQ_MODEL` | Frontend | No | Groq model id; defaults to `openai/gpt-oss-120b` in the chat route |
+| `NEXT_PUBLIC_SITE_URL` | Frontend | No | Canonical metadata origin; defaults to the live Vercel URL |
+| `EVAL_API_URL` | Eval | No | Backend origin; defaults to `http://localhost:3000` |
+| `EVAL_CHAT_URL` | Eval | No | Chat URL; defaults to `http://localhost:3001/api/chat` |
+| `EVAL_DELAY_MS` | Eval | No | Delay between cases; defaults to `60000` |
+| `EVAL_INPUT_USD_PER_MTOK`, `EVAL_OUTPUT_USD_PER_MTOK` | Eval | No | Cost-estimate rates; defaults to `$0.15` / `$0.60` |
+
+`backend/.env.example`, `frontend/.env.example`, and the root `.env.example` show the workspace defaults.
+
+## Agent evaluation
+
+Run `npm run eval -- --limit 25` against a live backend and frontend to replace the table below and write sanitized per-intent records to `evals/results.ndjson`. The runner reads retry diagnostics emitted by the chat route and reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage. Missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
+
+The figures below are the last recorded live run; they are retained as measurements and were not regenerated against the updated retry implementation in this change.
 
 <!-- eval-results:start -->
 ## Agent evaluation
