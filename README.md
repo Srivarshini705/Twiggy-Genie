@@ -150,3 +150,11 @@ The evaluator never sends a confirmation or calls the order endpoint. Intent 5 i
 
 Sanitized per-intent traces are written to `evals/results.ndjson`.
 <!-- eval-results:end -->
+
+## Test token and MCP
+
+```bash
+curl -X POST https://twiggy-genie-64g8.onrender.com/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Mumbai","budget":500}'
+```
+
+Connect any MCP client to `https://twiggy-genie-64g8.onrender.com/mcp` (Streamable HTTP) with the header `Authorization: Bearer <token>`.

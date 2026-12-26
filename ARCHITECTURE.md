@@ -114,3 +114,11 @@ npm run eval -- --limit 25
 ```
 
 The root commands run each corresponding backend/frontend script. Backend additionally has `db:schema` and `seed`. The live eval writes sanitized traces to `evals/results.ndjson` after each case, retries transient fetch, HTTP, and stream failures with bounded jittered exponential backoff, and uses a 1-second default delay between intents. It avoids replaying stream failures after mutating tool calls. `npm run eval -- --resume` skips clean completed traces; `npm run eval -- --only-failed` retries recorded task failures and unclean transports. The runner replaces the README `## Agent evaluation` section only when all 26 canonical cases have clean completed traces; a partial run leaves the existing table untouched.
+
+## Trade-offs
+
+- Guardrails live in code, not the prompt: more code, but predictable.
+- Confirmation ids are stored in Postgres: single-use and expiring, at the cost of a database round trip.
+- Stateless MCP: simple to host, but no server push.
+- Restaurant descriptions are hidden from tools: safer against injection, weaker search.
+- Free hosting and Groq free tier: zero cost, but cold starts and rate limits.
