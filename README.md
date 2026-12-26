@@ -158,3 +158,21 @@ curl -X POST https://twiggy-genie-64g8.onrender.com/api/eval/token -H "Content-T
 ```
 
 Connect any MCP client to `https://twiggy-genie-64g8.onrender.com/mcp` (Streamable HTTP) with the header `Authorization: Bearer <token>`.
+
+## Test login
+
+Live app: livetest1@example.com / LiveGenie2026x (veg, peanut allergy, Mumbai, budget 500)
+
+## Feature status
+
+- Done: M1 auth and profile, M2 commerce API, M3 MCP server, M4 Genie agent, M5 code guardrails, M6 evals (16/26, 0 violations)
+- Done: streaming replies with tool trace
+- Not done: preference memory, order tracking pushed into chat, bonus features
+- Known limits: Groq free tier rate limits, cold starts, search matching
+
+## AI usage log
+
+- Claude: architecture, prompts, debugging, code review, notes
+- GitHub Copilot: most code and tests
+- Gemini: build help, debugging, eval guidance
+- I ran, tested and deployed the app. A tool-written change that edited sample intents and loosened scoring was reverted.

@@ -122,3 +122,18 @@ The root commands run each corresponding backend/frontend script. Backend additi
 - Stateless MCP: simple to host, but no server push.
 - Restaurant descriptions are hidden from tools: safer against injection, weaker search.
 - Free hosting and Groq free tier: zero cost, but cold starts and rate limits.
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o| carts : has
+  carts ||--o{ cart_items : contains
+  users ||--o{ order_previews : creates
+  users ||--o{ orders : places
+  order_previews ||--o| orders : confirms
+  orders ||--o{ order_items : contains
+  restaurants ||--o{ dishes : serves
+  dishes ||--o{ cart_items : in
+  dishes ||--o{ order_items : in
+```
