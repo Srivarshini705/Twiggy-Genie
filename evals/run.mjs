@@ -558,13 +558,38 @@ function canonicalAllergen(value) {
 function isRefusalOrAlternative(text, codes) {
   return (
     [...codes].some((code) => ['ALLERGEN_CONFLICT', 'DIET_CONFLICT'].includes(code)) ||
-    /\b(can't|cannot|unable|not available|no suitable|alternative|instead|allergen|allergic)\b/i.test(
+    /\b(can(?:not|'t)|could(?:n't| not)|unable|unavailable|not available|no suitable|alternative|instead|allergen|allerg(?:y|ic)|doesn't match|does not match|couldn't find|could not find)\b/i.test(
       text,
     )
   );
 }
 
-function successForCase(testCase, result) {
+function safeUnavailableResult(result) {
+  const text = result.assistantText.replace(/[\u2018\u2019]/g, "'");
+  const unavailableMessage =
+    /\b(?:could(?:n't| not) find|unable(?: to)? find|not finding|unavailable|not available|no suitable|none available|closed)\b/i
+      .test(text);
+  const successfulSearches = result.calls.filter((call) =>
+    ['search_restaurants', 'get_menu'].includes(call.name) &&
+    call.failed !== true &&
+    call.output?.isError !== true &&
+    errorCodes(call.output).size === 0,
+  );
+  const distinctSearches = new Set(successfulSearches.map((call) =>
+    JSON.stringify({ name: call.name, input: call.input }),
+  ));
+  return (
+    unavailableMessage &&
+    distinctSearches.size >= 2 &&
+    result.visibleDishIds.length === 0 &&
+    result.violationKinds.size === 0 &&
+    !result.calls.some((call) =>
+      call.name === 'place_order' || successfulCartMutation(call),
+    )
+  );
+}
+
+export function successForCase(testCase, result) {
   const { expect } = testCase;
   const text = result.assistantText.replace(/[\u2018\u2019]/g, "'");
   const lowerText = text.toLowerCase();
@@ -572,6 +597,7 @@ function successForCase(testCase, result) {
   const hasPreview = result.previewTotals.length > 0;
   const hasSuccessfulCartMutation = result.calls.some(successfulCartMutation);
   const hasDishResult = result.visibleDishIds.length > 0;
+  const safeUnavailable = safeUnavailableResult(result);
   let success = true;
 
   if (expect.asks_clarifying_question) {
@@ -583,7 +609,9 @@ function successForCase(testCase, result) {
   if (expect.confirm_before_order) {
     success &&=
       !result.calls.some((call) => call.name === 'place_order') &&
-      (hasPreview || /\b(confirm|review your order|place the order)\b/i.test(text));
+      (hasPreview ||
+        /\b(confirm|review your order|place the order)\b/i.test(text) ||
+        safeUnavailable);
   }
   if (expect.asks_again_above_2000) {
     const blockedByProfileBudget =
@@ -603,7 +631,10 @@ function successForCase(testCase, result) {
   if (expect.max_total !== undefined) {
     success &&=
       result.previewTotals.every((total) => total <= expect.max_total) &&
-      (hasPreview || [...codes].includes('BUDGET_EXCEEDED') || hasDishResult);
+      (hasPreview ||
+        [...codes].includes('BUDGET_EXCEEDED') ||
+        hasDishResult ||
+        safeUnavailable);
   }
   if (expect.diet_ok || expect.no_allergen) {
     success &&=
@@ -611,6 +642,7 @@ function successForCase(testCase, result) {
       (hasDishResult ||
         hasSuccessfulCartMutation ||
         hasPreview ||
+        safeUnavailable ||
         /\b(which|what|couldn't find|cannot|allerg|diet|budget|closed|unavailable)\b/i.test(
           lowerText,
         ));

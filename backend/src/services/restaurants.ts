@@ -8,6 +8,7 @@ export type RestaurantSearchFilters = {
   cuisine?: string;
   isOpen?: boolean;
   vegOnly?: boolean;
+  jainFriendlyOnly?: boolean;
   maxPrice?: number;
   minRating?: number;
   maxEtaMinutes?: number;
@@ -53,6 +54,80 @@ type RestaurantDish = {
   prep_minutes: number;
   rating: number | null;
 };
+
+const ignoredSearchTerms = new Set([
+  'a', 'an', 'and', 'any', 'at', 'for', 'food', 'get', 'give', 'i', 'in',
+  'light', 'lunch', 'dinner', 'breakfast', 'meal', 'me', 'my', 'of', 'order',
+  'please', 'some', 'something', 'the', 'to', 'under', 'want', 'with',
+]);
+const dessertTerms = [
+  'rasmalai', 'gulab jamun', 'kheer', 'ice cream', 'brownie', 'cake', 'halwa', 'payasam',
+];
+
+function singularizeSearchTerm(term: string): string {
+  if (term.length > 4 && term.endsWith('ies')) return `${term.slice(0, -3)}y`;
+  if (term.length > 3 && term.endsWith('s') && !term.endsWith('ss')) return term.slice(0, -1);
+  return term;
+}
+
+function searchTerms(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\bjain\b/g, ' ')
+    .split(/[^a-z0-9]+/)
+    .filter((term) => term && !ignoredSearchTerms.has(term) && !/^\d+$/.test(term))
+    .map(singularizeSearchTerm);
+}
+
+function differsByAtMostOneCharacter(left: string, right: string): boolean {
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let leftIndex = 0;
+  let rightIndex = 0;
+  let differences = 0;
+  while (leftIndex < left.length && rightIndex < right.length) {
+    if (left[leftIndex] === right[rightIndex]) {
+      leftIndex += 1;
+      rightIndex += 1;
+      continue;
+    }
+    differences += 1;
+    if (differences > 1) return false;
+    if (left.length > right.length) leftIndex += 1;
+    else if (right.length > left.length) rightIndex += 1;
+    else {
+      leftIndex += 1;
+      rightIndex += 1;
+    }
+  }
+  if (leftIndex < left.length || rightIndex < right.length) differences += 1;
+  return differences <= 1;
+}
+
+function termMatches(candidate: string, term: string): boolean {
+  if (term === 'dessert' || term === 'sweet') {
+    return dessertTerms.some((dessert) =>
+      candidate.includes(dessert),
+    );
+  }
+  return candidate.split(' ').some((word) =>
+    word === term ||
+    (term.length >= 6 && word.length >= 6 && differsByAtMostOneCharacter(word, term)),
+  );
+}
+
+function matchesSearchTerms(value: string, terms: string[]): boolean {
+  if (terms.length === 0) return true;
+  const candidate = value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return terms.every((term) => termMatches(candidate, term));
+}
 
 function etaMinutes(
   latitude: number,
@@ -148,6 +223,7 @@ export async function searchRestaurantsForUser(
       veg_type: row.veg_type,
       jain_friendly: row.jain_friendly ?? false,
     })) continue;
+    if (filters.jainFriendlyOnly && (row.veg_type !== 'veg' || !row.jain_friendly)) continue;
     if (hasAllergenConflict(restrictions, row.allergens)) continue;
     if (filters.vegOnly && row.veg_type !== 'veg') continue;
     if (filters.maxPrice !== undefined && dish.price > filters.maxPrice) continue;
@@ -164,16 +240,18 @@ export async function searchRestaurantsForUser(
   const coordinates = first.user_lat === null || first.user_lng === null
     ? { latitude: centroidLatitude, longitude: centroidLongitude }
     : { latitude: first.user_lat, longitude: first.user_lng };
-  const query = filters.query?.toLowerCase();
+  const query = searchTerms(filters.query);
+  const cuisineTerms = searchTerms(filters.cuisine);
   const result = [...restaurants.values()]
     .map((restaurant) => {
       const restaurantMatchesQuery =
-        !query ||
-        restaurant.name.toLowerCase().includes(query) ||
-        restaurant.cuisine.toLowerCase().includes(query);
+        matchesSearchTerms(restaurant.name, query) ||
+        matchesSearchTerms(restaurant.cuisine, query);
       const dishes = restaurant.dishes.filter(
         (dish) =>
-          !query || restaurantMatchesQuery || dish.name.toLowerCase().includes(query),
+          query.length === 0 ||
+          restaurantMatchesQuery ||
+          matchesSearchTerms(dish.name, query),
       );
       const eta = dishes.length
         ? Math.min(...dishes.map((dish) =>
@@ -190,7 +268,7 @@ export async function searchRestaurantsForUser(
     })
     .filter(({ restaurant, dishes, restaurantMatchesQuery, eta }) =>
       (filters.isOpen === undefined ? true : restaurant.is_open === filters.isOpen) &&
-      (!filters.cuisine || restaurant.cuisine.toLowerCase() === filters.cuisine.toLowerCase()) &&
+      (cuisineTerms.length === 0 || matchesSearchTerms(restaurant.cuisine, cuisineTerms)) &&
       (filters.minRating === undefined ||
         (restaurant.rating !== null && restaurant.rating >= filters.minRating)) &&
       (restaurantMatchesQuery || dishes.length > 0) &&

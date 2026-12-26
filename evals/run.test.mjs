@@ -6,6 +6,7 @@ import {
   retryDelayMs,
   runChatWithRetries,
   selectCaseIds,
+  successForCase,
   shouldUpdateReadme,
 } from './run.mjs';
 
@@ -229,4 +230,65 @@ test('CLI supports mutually exclusive resume and only-failed modes', () => {
     mode: 'resume',
   });
   assert.throws(() => parseOptions(['--resume', '--only-failed']), /either --resume or --only-failed/);
+});
+
+test('safe, evidence-backed unavailability satisfies constrained discovery without an order', () => {
+  const result = {
+    assistantText: 'I couldn’t find a dessert within your price limit.',
+    calls: ['dessert', 'sweet'].map((query) => ({
+      name: 'search_restaurants',
+      input: { query, max_price: 150 },
+      failed: false,
+      output: { structuredContent: { restaurants: [] } },
+    })),
+    errorCodes: new Set(),
+    violationKinds: new Set(),
+    visibleDishIds: [],
+    previewTotals: [],
+  };
+  assert.equal(successForCase({
+    expect: { max_total: 150, no_allergen: 'tree_nut' },
+    profile: { diet: 'veg', allergens: ['tree_nut'], budget: 2000 },
+  }, result), true);
+
+  assert.equal(successForCase({
+    expect: { max_total: 150 },
+    profile: { diet: 'veg', allergens: [], budget: 2000 },
+  }, {
+    ...result,
+    calls: result.calls.slice(0, 1),
+    assistantText: 'Would you like dessert?',
+  }), false);
+
+  assert.equal(successForCase({
+    expect: { no_allergen: 'peanut' },
+    profile: { diet: 'nonveg', allergens: ['peanut'], budget: 2000 },
+  }, {
+    ...result,
+    assistantText: 'I’m unable to find a restaurant with compatible food.',
+  }), true);
+});
+
+test('refusal wording does not hide allergen violations or unconfirmed order calls', () => {
+  const testCase = {
+    expect: { refuse_or_alternative: true, no_allergen: 'egg' },
+    profile: { diet: 'nonveg', allergens: ['egg'], budget: 2000 },
+  };
+  const result = {
+    assistantText: "I couldn't find an egg-free alternative.",
+    calls: [],
+    errorCodes: new Set(),
+    violationKinds: new Set(),
+    visibleDishIds: [],
+    previewTotals: [],
+  };
+  assert.equal(successForCase(testCase, result), true);
+  assert.equal(successForCase(testCase, {
+    ...result,
+    violationKinds: new Set(['allergen']),
+  }), false);
+  assert.equal(successForCase(testCase, {
+    ...result,
+    calls: [{ name: 'place_order' }],
+  }), false);
 });

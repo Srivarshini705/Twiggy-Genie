@@ -393,6 +393,108 @@ describe('stateless MCP endpoint', () => {
     expect(mocks.poolQuery.mock.calls[0][1]).not.toContain(USER_B);
   });
 
+  it('finds Jain-friendly dishes for meal-style queries without relaxing Jain constraints', async () => {
+    const restaurantRow = {
+      diet: 'nonveg',
+      user_allergens: [],
+      user_lat: 18.52,
+      user_lng: 73.85,
+      city: 'Pune',
+      cuisine: 'North Indian',
+      rating: '4.5',
+      is_open: true,
+      price_band: '2',
+      open_hours: '10:00-23:00',
+      restaurant_lat: 18.52,
+      restaurant_lng: 73.85,
+      price: '100.00',
+      prep_minutes: 10,
+      dish_rating: '4.6',
+    };
+    mocks.poolQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          ...restaurantRow,
+          restaurant_id: 'R001',
+          restaurant_name: 'Chaat Hub',
+          dish_id: 'D001',
+          dish_name: 'Masala Dosa',
+          veg_type: 'veg',
+          jain_friendly: true,
+          spice_level: 1,
+          allergens: [],
+        },
+        {
+          ...restaurantRow,
+          restaurant_id: 'R002',
+          restaurant_name: 'Chicken Corner',
+          dish_id: 'D002',
+          dish_name: 'Chicken Biryani',
+          veg_type: 'nonveg',
+          jain_friendly: false,
+          spice_level: 2,
+          allergens: [],
+        },
+      ],
+    });
+
+    const response = await mcpRequest('tools/call', {
+      name: 'search_restaurants',
+      arguments: { query: 'light Jain lunch', cuisine: 'Indian' },
+    }, { token: tokenFor(USER_A) });
+
+    expect(response.status).toBe(200);
+    expect(response.body.result.structuredContent.restaurants).toMatchObject([
+      {
+        id: 'R001',
+        matching_dishes: [{ id: 'D001', name: 'Masala Dosa' }],
+      },
+    ]);
+  });
+
+  it('matches a one-character dish typo and plural without dropping query terms', async () => {
+    mocks.poolQuery.mockResolvedValueOnce({
+      rows: [{
+        diet: 'nonveg',
+        user_allergens: [],
+        user_lat: 18.52,
+        user_lng: 73.85,
+        restaurant_id: 'R001',
+        restaurant_name: 'Biryani House',
+        city: 'Pune',
+        cuisine: 'North Indian',
+        rating: '4.5',
+        is_open: true,
+        price_band: '2',
+        open_hours: '10:00-23:00',
+        restaurant_lat: 18.52,
+        restaurant_lng: 73.85,
+        dish_id: 'D001',
+        dish_name: 'Chicken Biryani',
+        veg_type: 'nonveg',
+        jain_friendly: false,
+        spice_level: 2,
+        allergens: [],
+        price: '200.00',
+        prep_minutes: 10,
+        dish_rating: '4.6',
+      }],
+    });
+
+    const response = await mcpRequest('tools/call', {
+      name: 'search_restaurants',
+      arguments: { query: 'chicken biryadis', cuisine: 'Indian' },
+    }, { token: tokenFor(USER_A) });
+
+    expect(response.status).toBe(200);
+    expect(response.body.result.structuredContent.restaurants).toMatchObject([
+      {
+        id: 'R001',
+        matching_dishes: [{ id: 'D001', name: 'Chicken Biryani' }],
+      },
+    ]);
+  });
+
   it('returns a closed-restaurant error instead of hiding a named closed restaurant', async () => {
     const closedRestaurant = {
       diet: 'nonveg',

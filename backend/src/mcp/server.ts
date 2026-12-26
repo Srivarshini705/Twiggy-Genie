@@ -20,6 +20,7 @@ const searchRestaurantsInputSchema = z.object({
   query: z.string().trim().min(1).max(100).optional(),
   cuisine: z.string().trim().min(1).max(80).optional(),
   veg_only: z.boolean().optional(),
+  jain_only: z.boolean().optional(),
   max_price: priceSchema.optional(),
   min_rating: z.number().finite().min(0).max(5).optional(),
   max_eta_minutes: z.number().int().min(1).max(1440).optional(),
@@ -237,11 +238,13 @@ export function createMcpServer(userId: string): McpServer {
       input.min_spice > input.max_spice) {
       throw new McpToolError('INVALID_INPUT', 'min_spice must be no greater than max_spice.');
     }
+    const jainOnly = input.jain_only || /\bjain\b/i.test(input.query ?? '');
     const filters = {
       query: input.query,
       cuisine: input.cuisine,
       isOpen: true,
       vegOnly: input.veg_only,
+      jainFriendlyOnly: jainOnly,
       maxPrice: input.max_price,
       minRating: input.min_rating,
       maxEtaMinutes: input.max_eta_minutes,
