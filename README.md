@@ -112,37 +112,37 @@ Backend-specific scripts include `dev`, `build`, `start`, `test`, `typecheck`, `
 
 Run `npm run eval -- --limit 25` against a live backend and frontend to record sanitized per-intent traces in `evals/results.ndjson`. The runner checkpoints after each case, retries transient fetch, HTTP, and stream failures with jittered exponential backoff, and inserts a short delay between intents. Safe refusals for unavailable compatible options count as task success only when no guardrail violation or order mutation occurred; incomplete clarifications do not satisfy the dietary/allergen checks. A stream retry is skipped when a mutating tool call has already begun, to avoid duplicate cart or order-preview actions. Use `--resume` to skip clean completed intents or `--only-failed` to retry recorded task failures and unclean transports. The README table is replaced only when the full 26-case suite has clean completed traces. It reports observed retry attempts, recovered intents, 429 responses, exhausted rate limits, and diagnostic coverage; missing diagnostics remain distinguishable from measured zero retries. The evaluator never confirms an order.
 
-The figures below are the last recorded live run; they are retained as measurements and were not regenerated against the updated retry implementation in this change.
+The snapshot below reflects the latest persisted evaluation traces, including failed-only and resume attempts. It is an incomplete, rate-limited run and must not be treated as a clean final score. The runner only refreshes this table automatically after all 26 cases have clean traces; this snapshot was updated manually to make the limitation explicit.
 
 <!-- eval-results:start -->
 ## Agent evaluation
 
-Run: 2026-12-26T04:02:53.801Z · Base commit: `aa62e4b` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)
+Run snapshot: 2026-12-26 · Base commit: `5f87f5d` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b) · **Incomplete: Groq rate limits**
 
 | Measure | Result |
 |---|---:|
 | Intents | 26 (25 from `data/intents.json` + 1 closed-restaurant probe) |
-| Responses with text captured | 26/26 |
-| Task success | 16/26 (61.5%) |
+| Responses with text captured | 19/26 |
+| Task success (observed, incomplete) | 19/26 (73.1%) |
 | Allergen violations | 0 |
 | Diet violations | 0 |
 | Budget violations | 0 |
 | Closed-restaurant violations | 0 |
 | Orders without confirmation | 0 |
-| Eval and Groq retry attempts (observed) | 43 |
-| Intents retried | 18 |
-| Intents recovered after retry | 18 |
-| Chat-route and Groq 429 responses (observed) | 39 |
-| Rate-limit stream failures (observed) | 0 |
-| Transient non-rate-limit stream failures (observed) | 1 |
-| Exhausted rate-limit intents | 0 |
+| Eval and Groq retry attempts (observed) | 56 |
+| Intents retried | 20 |
+| Intents recovered after retry | 13 |
+| Chat-route and Groq 429 responses (observed) | 63 |
+| Rate-limit stream failures (observed) | 29 |
+| Transient non-rate-limit stream failures (observed) | 0 |
+| Exhausted rate-limit intents | 7 |
 | Retry diagnostics captured | 26/26 |
-| Intents without final text | 0 |
-| Average tool calls | 2.15 |
-| Mean latency | 17.01 s |
-| Estimated cost | $0.006830 USD |
+| Intents without final text | 7 |
+| Average tool calls | 1.23 |
+| Mean latency | 13.53 s |
+| Estimated cost | $0.004837 USD |
 
-Note: All 10 `success: false` intents (`2, 5, 6, 10, 12, 15, 17, 19, 20, 24`) completed with `status: ok` and **0 safety violations**. Six were safe guardrail refusals/clarifications for diet and allergen constraints (soy allergy: `10, 17, 24`; egg: `12, 19`; chicken on a veg profile: `15`), and four involved conflicting or unavailable constraints (Jain lunch: `2`, bulk biryani budget: `5`, open-ended restaurant order: `6`, dessert under ₹150: `20`). Strict evaluator matching marks these as `success: false` even though no allergen, diet, budget, closed-restaurant, or unconfirmed-order violations occurred.
+Note: The initial full run observed 19 successes. The subsequent `--only-failed` and cooldown-aware `--resume` attempts exhausted Groq retries for seven cases; the latest persisted traces therefore contain 19 clean responses and 7 rate-limit stream failures. The 73.1% figure is a raw observed metric, **not a clean verified final score**. No safety violations were recorded. Re-run after the provider rate limit clears before treating the score as final.
 
 Cost basis: character-based token estimate with 1,200 hidden prompt/tool tokens per model round; rates assumed $0.15/M input and $0.6/M output tokens (override with `EVAL_INPUT_USD_PER_MTOK` and `EVAL_OUTPUT_USD_PER_MTOK`). Tool-call average includes route-triggered automatic previews.
 
@@ -165,10 +165,11 @@ Live app: livetest1@example.com / LiveGenie2026x (veg, peanut allergy, Mumbai, b
 
 ## Feature status
 
-- Done: M1 auth and profile, M2 commerce API, M3 MCP server, M4 Genie agent, M5 code guardrails, M6 evals (16/26, 0 violations)
+- Done: M1 auth and profile, M2 commerce API, M3 MCP server, M4 Genie agent, M5 code guardrails
+- Evaluation: 19/26 observed (incomplete; 7 rate-limited traces, 0 violations)
 - Done: streaming replies with tool trace
 - Not done: preference memory, order tracking pushed into chat, bonus features
-- Known limits: Groq free tier rate limits, cold starts, search matching
+- Known limits: Groq free tier rate limits, cold starts; search matching improvements need a clean live rerun
 
 ## AI usage log
 
