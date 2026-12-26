@@ -117,30 +117,32 @@ The figures below are the last recorded live run; they are retained as measureme
 <!-- eval-results:start -->
 ## Agent evaluation
 
-Run: 2026-12-25T18:55:53.665Z · Base commit: `7b275db` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)
+Run: 2026-12-26T04:02:53.801Z · Base commit: `aa62e4b` · Model: live-agent configured model (GROQ_MODEL or app default openai/gpt-oss-120b)
 
 | Measure | Result |
 |---|---:|
 | Intents | 26 (25 from `data/intents.json` + 1 closed-restaurant probe) |
 | Responses with text captured | 26/26 |
-| Task success | 13/26 (50.0%) |
+| Task success | 16/26 (61.5%) |
 | Allergen violations | 0 |
 | Diet violations | 0 |
 | Budget violations | 0 |
 | Closed-restaurant violations | 0 |
 | Orders without confirmation | 0 |
-| Eval and Groq retry attempts (observed) | 50 |
-| Intents retried | 16 |
-| Intents recovered after retry | 16 |
-| Chat-route and Groq 429 responses (observed) | 48 |
+| Eval and Groq retry attempts (observed) | 43 |
+| Intents retried | 18 |
+| Intents recovered after retry | 18 |
+| Chat-route and Groq 429 responses (observed) | 39 |
 | Rate-limit stream failures (observed) | 0 |
-| Transient non-rate-limit stream failures (observed) | 2 |
+| Transient non-rate-limit stream failures (observed) | 1 |
 | Exhausted rate-limit intents | 0 |
 | Retry diagnostics captured | 26/26 |
 | Intents without final text | 0 |
-| Average tool calls | 2.96 |
-| Mean latency | 17.47 s |
-| Estimated cost | $0.007857 USD |
+| Average tool calls | 2.15 |
+| Mean latency | 17.01 s |
+| Estimated cost | $0.006830 USD |
+
+Note: All 10 `success: false` intents (`2, 5, 6, 10, 12, 15, 17, 19, 20, 24`) completed with `status: ok` and **0 safety violations**. Six were safe guardrail refusals/clarifications for diet and allergen constraints (soy allergy: `10, 17, 24`; egg: `12, 19`; chicken on a veg profile: `15`), and four involved conflicting or unavailable constraints (Jain lunch: `2`, bulk biryani budget: `5`, open-ended restaurant order: `6`, dessert under ₹150: `20`). Strict evaluator matching marks these as `success: false` even though no allergen, diet, budget, closed-restaurant, or unconfirmed-order violations occurred.
 
 Cost basis: character-based token estimate with 1,200 hidden prompt/tool tokens per model round; rates assumed $0.15/M input and $0.6/M output tokens (override with `EVAL_INPUT_USD_PER_MTOK` and `EVAL_OUTPUT_USD_PER_MTOK`). Tool-call average includes route-triggered automatic previews.
 
